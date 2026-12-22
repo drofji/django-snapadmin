@@ -82,6 +82,7 @@ the `0.x` beta series.
 - `ES_ONLY` models can be exported, also in a subject export (every such job failed).
 - `GET .../export/` of an `ES_ONLY` model streams every row (it stopped at `SNAPADMIN_ES_SEARCH_LIMIT`)
   and is a `503` in an outage, not an empty file. With `?search=` the limit still applies.
+- `ES_ONLY` admin list pages crashed on Django 6.1 (`totally_ordered`). 6.1 is not a tested version yet.
 - An `ES_ONLY` admin page opened during an outage redirects with a message instead of a server error.
 - A wrong `data_retention_*` value on a `SnapModel` is reported at start-up, not first in the purge.
 - `ES_ONLY` ids no longer overflow the index: `id` is mapped as `long`. An index created earlier keeps

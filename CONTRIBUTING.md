@@ -329,6 +329,10 @@ API token is stored in the repository**. Configure it once:
 4. Watch the **Publish to PyPI** workflow run. Once green, confirm the new version at
    <https://pypi.org/project/django-snapadmin/>.
 
+A tag from `v1.0` on, release candidates included, is refused by `publish.yml` before anything is
+built, unless the repository variable `STABLE_RELEASE_APPROVED` (Settings → Secrets and variables →
+Actions → Variables) equals that exact version. `0.x` tags need no approval.
+
 You can also trigger a dry run from the **Actions** tab (`workflow_dispatch`): it builds and
 verifies the distribution but skips the upload (upload only runs on a tag push).
 

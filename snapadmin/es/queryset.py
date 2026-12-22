@@ -208,5 +208,10 @@ class EsQuerySet:
         return bool(self._hits)
 
     @property
+    def totally_ordered(self):
+        """Read by the changelist since Django 6.1; ``order_by()`` is a no-op here."""
+        return True
+
+    @property
     def ordered(self) -> bool:
         return True

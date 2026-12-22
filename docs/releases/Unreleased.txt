@@ -158,6 +158,9 @@ Fixed
   ``SNAPADMIN_ES_SEARCH_LIMIT`` for such a model, and answers ``503`` instead of an empty file in an
   outage; with ``?search=`` that limit still applies.
 
+* **``ES_ONLY`` list pages crashed on Django 6.1** (``'EsQuerySet' object has no attribute
+  'totally_ordered'``). Django 6.1 is not a tested version yet; 5.2 and 6.0 are.
+
 * **An ``ES_ONLY`` admin page opened during an outage** showed a server error; it now redirects to the
   admin index with a message. Only admins that can write ``ES_ONLY`` rows run a ``POST`` in a
   transaction.

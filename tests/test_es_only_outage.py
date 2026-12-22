@@ -361,3 +361,9 @@ def test_a_database_admin_lets_the_exception_through(rf):
 
     with pytest.raises(SnapEsUnavailable, match="own action"):
         _Admin(Customer, admin.site)._report_es_failure(rf.post("/"), view)
+
+
+def test_the_changelist_reads_a_complete_ordering():
+    """Django 6.1 asks ``totally_ordered`` before it adds a primary-key order; the
+    attribute was missing, so every ``ES_ONLY`` list page crashed there."""
+    assert EsQuerySet(SearchLog, []).order_by("-pk").totally_ordered is True

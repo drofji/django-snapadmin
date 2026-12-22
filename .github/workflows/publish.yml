@@ -28,9 +28,31 @@ permissions:
   contents: read
 
 jobs:
+  # Gate: a version from 1.0 on (its release candidates included) is only released after the
+  # repository variable STABLE_RELEASE_APPROVED was set to exactly that version, e.g. `1.0.0`
+  # (Settings → Secrets and variables → Actions → Variables). 0.x tags pass.
+  stable-gate:
+    name: Stable release approval
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse an unapproved stable version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          APPROVED: ${{ vars.STABLE_RELEASE_APPROVED }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$VERSION" in
+            0.*) exit 0 ;;
+          esac
+          if [ "$APPROVED" != "$VERSION" ]; then
+            echo "::error::$VERSION is not approved: set the repository variable STABLE_RELEASE_APPROVED to it first."
+            exit 1
+          fi
+
   # Gate: run the full test matrix on the tagged commit before anything is built or published.
   test:
     name: Test suite
+    needs: stable-gate
     uses: ./.github/workflows/test.yml
 
   build:
