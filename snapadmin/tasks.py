@@ -15,7 +15,7 @@ Reference them by that name in ``CELERY_BEAT_SCHEDULE``.
 (which already tracks its own success/failure on the ``SnapExportJob`` row)
 returns a summary dict that always carries a ``status`` key with one of
 exactly four values, plus a ``failed`` list (``[]`` when nothing failed), so
-one monitoring rule covers all six:
+one monitoring rule covers all seven:
 
 - ``"ok"`` — the work ran and every unit of it succeeded. Logged at ``info``
   with the marker ``snapadmin_task_ok``.
@@ -36,7 +36,7 @@ one monitoring rule covers all six:
 
 Every existing key on each task's summary keeps its name and shape — this
 convention is purely additive. **One documented monitoring rule covers all
-six tasks: alert when ``status != "ok"``, page when the Celery task state is
+seven tasks: alert when ``status != "ok"``, page when the Celery task state is
 ``FAILURE``.** See docs/index.html#celery ("Task outcomes & monitoring").
 """
 
@@ -346,3 +346,26 @@ def run_db_backups(self):
     from snapadmin.backup import run_due_backups
 
     return run_due_backups()
+
+
+@shared_task(bind=True, name="snapadmin.send_heartbeat")
+def send_heartbeat(self):
+    """Ping the external dead man's switch (``SNAPADMIN_HEARTBEAT_URL``).
+
+    Schedule this via Celery Beat every few minutes, with an ``expires`` option
+    so a backlog is not sent as a burst after a recovery. ``status`` is
+    ``"disabled"`` without a URL, ``"partial"`` when the ping was withheld
+    because a backup is too old, and the task **raises** ``AlertDeliveryError``
+    when the ping failed — see the module docstring's outcome convention.
+    """
+    from snapadmin.alerts import AlertDeliveryError
+    from snapadmin.heartbeat import send_heartbeat as run
+
+    try:
+        summary = run()
+    except AlertDeliveryError as exc:
+        _log_task_failure("send_heartbeat", error=str(exc))
+        raise
+    reason = summary.get("reason")
+    failed = [reason] if reason else []
+    return _record_outcome("send_heartbeat", summary, summary["status"], failed=failed)

@@ -169,7 +169,7 @@ class TestElasticsearchFailureIsNonFatal:
         product = _product()
         with override_settings(ELASTICSEARCH_ENABLED=True), \
                 patch.object(Product, "get_es_client", side_effect=RuntimeError("es down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             Product.objects.filter(pk=product.pk).delete()
 
         assert not Product.objects.filter(pk=product.pk).exists()

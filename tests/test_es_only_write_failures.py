@@ -20,6 +20,7 @@ from snapadmin import models as snap_models
 from snapadmin import reindexing
 from snapadmin.api.exceptions import snap_exception_handler
 from snapadmin.es import EsQuerySet, SnapEsUnavailable
+from snapadmin.es import mirror as es_mirror
 from snapadmin.importing import _process_row
 
 pytestmark = pytest.mark.django_db
@@ -192,10 +193,14 @@ class TestQueries:
 
     def test_every_es_only_branch_of_a_query_is_covered_above(self):
         """Class guard: a new ``es_*`` query method must say what a failure does."""
-        tree = ast.parse(inspect.getsource(snap_models))
-        model = next(n for n in tree.body if getattr(n, "name", "") == "SnapModel")
+        classes = {es_mirror: "EsMirrorMixin", snap_models: "SnapModel"}
+        bodies = [
+            next(n for n in ast.parse(inspect.getsource(module)).body
+                 if getattr(n, "name", "") == name).body
+            for module, name in classes.items()
+        ]
         queries = {
-            n.name for n in model.body
+            n.name for body in bodies for n in body
             if isinstance(n, ast.FunctionDef) and n.name.startswith("es_")
         }
         assert queries == {

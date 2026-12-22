@@ -59,6 +59,8 @@ MAPPED_MODULES = [
     "snapadmin.api.exceptions",
     "snapadmin.sso",
     "snapadmin.limits",
+    "snapadmin.login",
+    "snapadmin.heartbeat",
     "snapadmin.api.exports",
     "snapadmin.exporting",
     "snapadmin.importing",
@@ -121,6 +123,7 @@ MAPPED_COMMANDS = [
     "snapadmin_encrypt_fields",
     "snap_migrate",
     "snapadmin_age_keygen",
+    "snapadmin_redact_history",
 ]
 
 

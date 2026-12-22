@@ -109,9 +109,9 @@ class TestTheMissingAdminCheck:
     def _without_error_admin(self, monkeypatch):
         from snapadmin.models import ErrorEvent
 
-        monkeypatch.setattr(
-            admin.site, "_registry", {m: a for m, a in admin.site._registry.items() if m is not ErrorEvent}
-        )
+        # Edit the live registry in place: swapping the attribute on the lazy
+        # ``admin.site`` proxy does not restore cleanly under the stock theme.
+        monkeypatch.delitem(admin.site._registry, ErrorEvent)
 
     def test_monitoring_with_no_admin_to_show_it_warns(self, settings, monkeypatch):
         settings.MIDDLEWARE = [*settings.MIDDLEWARE, MONITOR]

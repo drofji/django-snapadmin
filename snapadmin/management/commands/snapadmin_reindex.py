@@ -41,7 +41,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from snapadmin.conf import get_setting
 from snapadmin.models import reindexable_snapmodels
-from snapadmin.registry import is_registered
+from snapadmin.registry import is_es_mirrored, is_registered
 from snapadmin.reindexing import DEFAULT_CHUNK_SIZE, run_reindex_job, start_reindex, verify_index
 
 #: Default minimum spacing between progress lines for a single model's run — a
@@ -135,7 +135,7 @@ class Command(BaseCommand):
 
     @staticmethod
     def _models_from(label: str | None):
-        """The SnapModels to reindex: the one named, or every ES-enabled one."""
+        """The models to reindex: the one named, or every ES-enabled one."""
         if not label:
             return reindexable_snapmodels()
         try:
@@ -143,10 +143,10 @@ class Command(BaseCommand):
             model = apps.get_model(app_label, model_name)
         except (ValueError, LookupError):
             raise CommandError(f"Unknown model: {label} (use app_label.ModelName)") from None
-        # Registration alone is not enough: reindexing needs SnapModel's ES
+        # Registration alone is not enough: reindexing needs the ES mirror's
         # machinery, which a plain model registered with @snap_model never gets.
-        if not (is_registered(model) and hasattr(model, "es_reindex_all")):
-            raise CommandError(f"{label} is not a SnapModel.")
+        if not (is_registered(model) and is_es_mirrored(model)):
+            raise CommandError(f"{label} has no Elasticsearch mirror.")
         return [model]
 
     def _report_run(self, label: str, summary: dict) -> bool:

@@ -796,6 +796,9 @@ msgstr "Das Speicher-Backend ist nicht verfügbar. Die Änderung wurde nicht ges
 msgid "The storage backend is unavailable."
 msgstr "Das Speicher-Backend ist nicht verfügbar."
 
+msgid "Too many failed login attempts. Please try again later."
+msgstr "Zu viele fehlgeschlagene Anmeldeversuche. Bitte versuchen Sie es später erneut."
+
 #~ msgid "English"
 #~ msgstr "Englisch"
 

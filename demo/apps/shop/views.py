@@ -1,6 +1,5 @@
 from django.conf import settings
 from django.contrib.auth import login
-from django.contrib.auth.forms import AuthenticationForm
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
@@ -10,6 +9,7 @@ from django.views import View
 from django.views.generic import TemplateView
 
 from demo.apps.shop.models import Product
+from snapadmin.login import GuardedAuthenticationForm
 from snapadmin.views import DashboardView
 
 
@@ -67,12 +67,12 @@ class LandingView(TemplateView):
         return self.render_to_response(context)
 
     def post(self, request, *args, **kwargs):
-        # Anonymous login via Django's standard AuthenticationForm, handled on
+        # Anonymous login via AuthenticationForm with failed-login limits, handled on
         # this same URL. An already-authenticated POST just returns to the page
         # (there is no login form rendered for them).
         if request.user.is_authenticated:
             return redirect("landing")
-        form = AuthenticationForm(request, data=request.POST)
+        form = GuardedAuthenticationForm(request, data=request.POST)
         if form.is_valid():
             login(request, form.get_user())
             return redirect("landing")
@@ -84,7 +84,7 @@ class LandingView(TemplateView):
         user = self.request.user
 
         if not user.is_authenticated:
-            context["login_form"] = kwargs.get("login_form") or AuthenticationForm(self.request)
+            context["login_form"] = kwargs.get("login_form") or GuardedAuthenticationForm(self.request)
             return context
 
         services = self._service_flags()

@@ -65,8 +65,62 @@ Breaking
   generator as ``data_retention_files`` (use a list or tuple). Others silently did less than declared: a
   string as ``data_retention_files`` deleted rows but kept their files.
 
+* **``snapadmin_audit_export`` redacts fields with an ``api_field_permissions`` read guard.** Both sides of
+  a change show ``<encrypted>``, and the object label of such a model is ``<Model> #<pk>``. A pipeline that
+  needs the values must pass ``--reveal-pii``, which also reveals masked PII.
+
+* **Non-integer keys are mapped as ``keyword`` in new Elasticsearch indices**, both the document ``id`` and
+  every foreign key pointing at a UUID, char or other non-integer key. Elasticsearch cannot change a field
+  type in place: delete an affected index and rebuild it with ``manage.py snapadmin_reindex --model
+  app.Model``. Until then updating its mapping is logged as ``es_ensure_index_failed``. Indices with
+  integer keys do not change.
+
+* **``snapadmin_reindex --model`` on a model without a mirror says "has no Elasticsearch mirror"** (it said
+  "is not a SnapModel"). Update a script that matches the text.
+
+* **A new ``celery_workers`` probe is listed by ``--health-check`` and health alerts.** It is off by default,
+  never contacts the broker and never fails while off. Check code that expects a fixed list of probes.
+
+* **Error texts name the exception type only.** The ``error`` key of the ``celery`` section of
+  ``snapadmin_info``, and alert-delivery failures raised by third-party code, no longer carry the
+  exception's message. Alert on the type, not on the message.
+
 Added
 -----
+
+* **``EsMirrorMixin``** (``snapadmin.EsMirrorMixin``, also in ``snapadmin.models``) gives a plain
+  ``@snap_model`` model the Elasticsearch mirror: inherit it and set
+  ``es_storage_mode = EsStorageMode.DUAL``. The default ``DB_ONLY`` does nothing, and no migration is
+  added. ``ES_ONLY`` still needs ``SnapModel`` (``snapadmin.E033``); an unregistered mirror model is
+  ``snapadmin.E034``.
+
+* **``SNAPADMIN_TENANT_BIND_HOOK``** (default ``None``): ``hook(tenant, connection)``, called before the next
+  query on a connection when the bound tenant changes, so a database row-level-security policy can enforce
+  the tenant as a second layer. A hook that raises stops the query.
+
+* **Dead man's switch.** Task ``snapadmin.send_heartbeat`` (module ``snapadmin.heartbeat``) pings an external
+  monitor that alarms when the pings stop: ``SNAPADMIN_HEARTBEAT_URL`` (``None``, off),
+  ``SNAPADMIN_HEARTBEAT_TIMEOUT`` (``5.0``), ``SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS`` (``None``; set it
+  to withhold the ping when backups are stale). ``snapadmin.W043`` reports a URL without a Beat entry.
+
+* **Celery worker health probe**, off by default: ``SNAPADMIN_HEALTH_CELERY_PROBE = True``. The startup
+  report no longer shows a switched-off probe as failing.
+
+* **Failed-login limits** per account and address, per account and per address: ``GuardedAuthenticationForm``
+  and ``LoginGuardMixin`` (``snapadmin.login``), ``snapadmin.limits.login_guard()`` for your own views, and
+  ``SNAPADMIN_LOGIN_GUARD_ADMIN`` (``False``) for the admin. Settings ``SNAPADMIN_LOGIN_LIMITS`` and
+  ``SNAPADMIN_CLIENT_IP_RESOLVER`` (``None``). Nothing is limited until you switch it on or use it. Checks
+  ``snapadmin.W044`` (behind a proxy without a resolver) and ``snapadmin.W046`` (the guard was replaced).
+
+* **``SnapGuardedInlineMixin``** (``snapadmin.admin``) applies masking and field guards to a hand-written
+  inline. ``snapadmin.W045`` reports inlines without it; ``snapadmin.W025`` now also covers hand-written
+  admins of models with ``api_field_permissions``, so it may warn for the first time.
+
+* **``manage.py snapadmin_redact_history``** removes hidden values from old admin history rows (dry run
+  unless ``--confirm``). See *Security*.
+
+* **``snapadmin.E029``** also reports unusable values of the tenant hook, the login limits, the address
+  resolver, the heartbeat URL and the heartbeat's maximum backup age.
 
 * **Generated admin for plain ``@snap_model`` models (opt-in).** ``@snap_model(admin_enabled=True)``
   makes ``register_all_admins()`` build an admin with the same masking, field guards, audit trail and
@@ -146,6 +200,14 @@ Fixed
 * **A manual backup can keep the planned schedule.** With ``SNAPADMIN_BACKUP_ALIGN_TO_SCHEDULE`` a manual
   run advanced the slot and the next nightly backup was skipped; use ``--ad-hoc``.
 
+* **The REST ``export/`` and ``fetch-by/`` streams keep the request's tenant bound** while rows are
+  produced. Tenant-scoped relations loaded per row came out empty.
+
+* **``snapadmin.W006`` fired falsely on the stock admin theme.**
+
+* **UUID and char keys on mirrored models:** Elasticsearch rejected the documents (only logged), and
+  ``es_scan`` on a ``DUAL`` model with such keys returned nothing. See *Breaking* for the index rebuild.
+
 * **Development checks work again with Celery 5.7 and django-unfold 0.113.** A test built a crontab
   date that Celery 5.7 now rejects, and django-unfold 0.113 started shipping type information that
   ``mypy`` reported on. No runtime change.
@@ -197,7 +259,7 @@ Security
   drill-down on them, so a match or no-match revealed the value. All of these now leave masked fields
   out: a lookup on one answers ``400``, and a search with no field left returns no rows. A masking
   rule's ``permission`` unlocks its field here as in the changelist. A hand-written ``ModelAdmin``
-  using ``PIIMaskingAdminMixin`` is not covered yet. PII-privileged users see no change.
+  using ``PIIMaskingAdminMixin`` is covered too (see *Breaking*). PII-privileged users see no change.
 
 * **Background export filters refuse fields the caller may not read.** ``POST /api/exports/`` rejected
   masked fields but accepted ``api_field_permissions`` read-guarded ones, and a masked or guarded
@@ -208,4 +270,27 @@ Security
   ``SnapSaveMixin`` one) wrote ``field: 'old' -> 'new'`` with the stored values, readable on that row's
   history page. New lines are masked like the parent's. **Lines already in ``django_admin_log`` stay
   raw**: the history page redacts them only for a viewer who fails an ``api_field_permissions`` read
-  guard of that model, not for one who merely lacks PII access. Delete or rewrite old rows if that matters.
+  guard of that model, not for one who merely lacks PII access. ``snapadmin_redact_history`` cleans them.
+
+* **A subject erasure fails when the Elasticsearch mirror cannot be cleared.** For ``DUAL`` models a
+  failed delete was only logged while ``snapadmin_subject_request delete`` reported success. It now prints
+  the primary keys and the ``Model.delete_pks_from_es([...])`` call to repeat, records the model under
+  ``models_failed`` and exits non-zero. Run that call: a second run cannot find the rows, and a reindex
+  does not remove stale documents.
+
+* **The audit export no longer emits read-guarded values.** It applied masking but not
+  ``api_field_permissions`` (see *Breaking*).
+
+* **Old admin history can be cleaned of hidden values.** Rows written before masking, and the history lines
+  of read-guarded fields (stored raw, redacted only when shown to a viewer without the permission), are
+  removed by ``manage.py snapadmin_redact_history --before YYYY-MM-DD --confirm``. Irreversible: back up
+  first; older backups still hold the values.
+
+* **Webhook URLs, which are secrets, could reach the log** through exception text, for example for a URL
+  with a space or a bad port. Delivery errors now log the exception type only.
+
+* **``snapadmin_info`` and the startup report could print a broker password** that contains an unescaped
+  ``/``, ``?`` or ``#``. Such a URL is now shown as ``…``. Rotate the password if that output was stored.
+
+* **Failed logins can be limited** (opt-in, see *Added*). ``X-Forwarded-For`` is never trusted, and only
+  keyed hashes of names and addresses reach the cache.

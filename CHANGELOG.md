@@ -38,6 +38,13 @@ the `0.x` beta series.
   `W033` is retired). Remove it.
 - Invalid `data_retention_*` on a `SnapModel` is `snapadmin.E031` and the purge refuses that model. A float
   or boolean `data_retention_days`, or a set as `data_retention_files`, used to work: correct them.
+- `snapadmin_audit_export` redacts fields with an `api_field_permissions` read guard (`<encrypted>`) and
+  labels such objects `<Model> #<pk>`. Pass `--reveal-pii` if you need the values.
+- New Elasticsearch indices map non-integer keys (`id` and foreign keys) as `keyword`. Delete and reindex
+  an affected index.
+- `snapadmin_reindex --model` without a mirror says "has no Elasticsearch mirror".
+- `--health-check` and health alerts list a new `celery_workers` probe (off by default, never fails then).
+- The `celery` section's `error` and third-party alert-delivery errors carry the exception type only.
 
 ### Added
 - Opt-in generated admin for plain models: `@snap_model(admin_enabled=True)`, with the admin options as
@@ -56,6 +63,14 @@ the `0.x` beta series.
   data_retention_field="counted_at", data_retention_files=["scan"])`, or `data_retention_date_field`.
   **Rows are deleted permanently**, soft-deleted ones included; try `--dry-run` first. New checks
   `snapadmin.E030` / `W038`.
+- `EsMirrorMixin`: Elasticsearch mirror (`DUAL`) for plain `@snap_model` models. Checks `E033`, `E034`.
+- `SNAPADMIN_TENANT_BIND_HOOK`: hand the bound tenant to the database for row-level security.
+- Heartbeat task `snapadmin.send_heartbeat` with `SNAPADMIN_HEARTBEAT_URL` / `_TIMEOUT` /
+  `_MAX_BACKUP_AGE_HOURS` (`W043`); opt-in probe `SNAPADMIN_HEALTH_CELERY_PROBE`.
+- Failed-login limits: `snapadmin.login`, `limits.login_guard`, `SNAPADMIN_LOGIN_LIMITS`,
+  `SNAPADMIN_CLIENT_IP_RESOLVER`, `SNAPADMIN_LOGIN_GUARD_ADMIN` (`W044`, `W046`).
+- `SnapGuardedInlineMixin` and `W045` for inlines; `W025` also covers field guards.
+- `snapadmin_redact_history` cleans old admin history (dry run by default).
 
 ### Security
 - Field read guards now hold in the admin and exported columns; hand-written masked admins can no
@@ -70,7 +85,12 @@ the `0.x` beta series.
   for staff without PII access.
 - `POST /api/exports/` `filters` refuse read-guarded fields and a hidden foreign key's column.
 - Inline rows' admin history lines mask and redact values like the parent's. Lines already stored
-  stay raw (the history page redacts them only for a viewer failing a field read guard).
+  stay raw (the history page redacts them only for a viewer failing a field read guard);
+  `snapadmin_redact_history` removes them.
+- A subject erasure fails, with the keys to repeat, when a `DUAL` model's documents cannot be deleted.
+- `snapadmin_audit_export` no longer emits read-guarded values.
+- Webhook URLs and broker passwords could appear in logs or `snapadmin_info`; they no longer do.
+- Opt-in failed-login limits.
 
 ### Fixed
 - Unfold is recognised from any `AppConfig` path, and a user model importing SnapAdmin keeps the theme.
@@ -91,6 +111,9 @@ the `0.x` beta series.
 - A refused `ES_ONLY` write is a `503` over REST and an error message in the admin, never a success.
 - A backup skipped as not due although overdue logs `backup_overdue` and lists `overdue` in the summary.
 - A manual backup no longer has to shift the schedule: `--ad-hoc`.
+- REST `export/` and `fetch-by/` streams keep the request's tenant bound while producing rows.
+- `snapadmin.W006` no longer fires falsely on the stock admin theme.
+- UUID and char keys are accepted by Elasticsearch (see Breaking).
 - Development checks work again with Celery 5.7 and django-unfold 0.113 (no runtime change).
 
 ## 0.1.0b11 — 2026-10-20

@@ -8,7 +8,7 @@ call ``Model.delete()`` (``QuerySet.delete()``, cascades), installing the
 nested-app shim, configuring optional multi-shard/read-replica database routing
 (``snapadmin.sharding``), registering the ``snapadmin.*`` system checks, and
 applying the optional Unfold re-styling of the extra_settings admin and of
-Django's built-in ``auth`` admin. Every optional integration it touches is
+Django's built-in ``auth`` admin, and (opt-in) guarding the admin login form. Every optional integration it touches is
 guarded so a missing/half-installed package (or a sharding misconfiguration)
 degrades rather than crashing ``django.setup()``.
 """
@@ -83,6 +83,21 @@ class SnapAdminConfig(AppConfig):
         from snapadmin.checks import register_checks
 
         register_checks()
+
+        from snapadmin.tenancy import _install_tenant_bind_hook
+
+        _install_tenant_bind_hook()
+
+        from snapadmin.conf import get_setting
+
+        # Off by default. After django.contrib.admin's autodiscover when "snapadmin"
+        # follows it in INSTALLED_APPS, so a project's own login_form is the base.
+        if get_setting("SNAPADMIN_LOGIN_GUARD_ADMIN", False) and apps.is_installed(
+            "django.contrib.admin"
+        ):
+            from snapadmin.login import install_admin_login_guard
+
+            install_admin_login_guard()
 
         from snapadmin.extra_settings_admin import apply_unfold_styling
 

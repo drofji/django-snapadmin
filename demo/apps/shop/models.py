@@ -612,9 +612,9 @@ class Showcase(snap_models.SnapModel):
 # @snap_model decorator registers it and records its configuration without touching
 # its field layer, so opting in costs no migration of its own.
 #
-# The trade-offs are real and documented on the decorator: a decorated plain model
-# gets no Elasticsearch mirroring, and its retention purge and generated admin are
-# opt-in keywords (data_retention_days, admin_enabled).
+# The trade-offs are real and documented on the decorator: the retention purge and
+# generated admin are opt-in keywords (data_retention_days, admin_enabled), and
+# Elasticsearch mirroring comes from EsMirrorMixin, not from the decorator.
 @snap_models.snap_model(
     # Only the counted quantity is client-settable; everything else is written by
     # the warehouse system that owns this table.
@@ -631,7 +631,17 @@ class Showcase(snap_models.SnapModel):
     # through api_field_permissions below, so no hand-written ModelAdmin is needed.
     admin_enabled=True,
 )
-class LegacyStockLevel(django_models.Model):
+class LegacyStockLevel(snap_models.EsMirrorMixin, django_models.Model):
+    # EsMirrorMixin is the one thing inheritance adds that a decorator cannot:
+    # the Elasticsearch mirror. It declares no column, so no migration.
+    es_storage_mode = snap_models.EsStorageMode.DUAL
+    # reorder_cost is left out of the index on purpose.
+    es_mapping = {
+        "sku": {"type": "text", "fields": {"raw": {"type": "keyword"}}},
+        "warehouse": {"type": "text", "fields": {"raw": {"type": "keyword"}}},
+        "on_hand": {"type": "integer"},
+    }
+
     sku = django_models.CharField(max_length=64, db_index=True, verbose_name=_("SKU"))
     # snap_field() flags reach the generated admin; the column itself is unchanged.
     warehouse = snap_fields.snap_field(

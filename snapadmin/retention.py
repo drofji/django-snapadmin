@@ -34,7 +34,7 @@ from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
 
 from snapadmin import fields as snapfields
-from snapadmin.registry import get_model_meta, is_snap_model, meta_for
+from snapadmin.registry import get_model_meta, is_es_mirrored, is_snap_model, meta_for
 
 if TYPE_CHECKING:
     from snapadmin.models import SnapPurgeResult
@@ -491,8 +491,11 @@ def purge_expired(model: Any, *, now=None, dry_run: bool = False) -> SnapPurgeRe
 
     now = now or timezone.now()
 
-    storage_mode = model.es_storage_mode if snap else snap_models.EsStorageMode.DB_ONLY
+    storage_mode = (
+        model.es_storage_mode if is_es_mirrored(model) else snap_models.EsStorageMode.DB_ONLY
+    )
     if storage_mode == snap_models.EsStorageMode.ES_ONLY:
+        model._require_es_only_support()
         return snap_models.SnapPurgeResult(
             model._purge_expired_es_only(now, retention_days, retention_field, date_field, dry_run)
         )

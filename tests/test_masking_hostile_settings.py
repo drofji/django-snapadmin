@@ -125,6 +125,7 @@ class TestMaskingRulesShapes:
         assert _ids(errors) == ["snapadmin.E028"]
         assert "SNAPADMIN_MASKING_RULES must be a dict" in errors[0].msg
 
+    @pytest.mark.django_db(databases="__all__")
     def test_the_full_check_run_survives_every_hostile_shape(self, settings):
         """The regression that mattered most: ``manage.py check`` itself raised."""
         settings.SNAPADMIN_MASKED_FIELDS = {"demo.Customer": 5}

@@ -41,6 +41,7 @@ from snapadmin.pagination import SnapDynamicPagination
 from snapadmin.registry import _declared_attributes, get_model_meta, is_registered
 from snapadmin.tenancy import (
     ALL_TENANTS,
+    _iterate_as,
     _tenant_attname,
     _tenant_model_field_name,
     _tenant_value,
@@ -1154,7 +1155,12 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
                 data = serializer_class(obj, context={"request": request}).data
                 yield json.dumps(data, default=str) + "\n"
 
-        response = StreamingHttpResponse(stream(), content_type="application/x-ndjson")
+        response = StreamingHttpResponse(
+            # Consumed after the request's tenant is unbound: rebind it, for
+            # relations loaded per row and for the bind hook.
+            _iterate_as(get_current_tenant(), stream()),
+            content_type="application/x-ndjson",
+        )
         filename = f"{model_class._meta.app_label}_{model_class._meta.model_name}.ndjson"
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         if get_setting("SNAPADMIN_QUERY_BACKEND_HEADER", True):
@@ -1251,7 +1257,12 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
                 data = serializer_class(obj, context={"request": request}).data
                 yield json.dumps(data, default=str) + "\n"
 
-        response = StreamingHttpResponse(stream(), content_type="application/x-ndjson")
+        response = StreamingHttpResponse(
+            # Consumed after the request's tenant is unbound: rebind it, for
+            # relations loaded per row and for the bind hook.
+            _iterate_as(get_current_tenant(), stream()),
+            content_type="application/x-ndjson",
+        )
         filename = f"{model_class._meta.app_label}_{model_class._meta.model_name}_fetch.ndjson"
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         if get_setting("SNAPADMIN_QUERY_BACKEND_HEADER", True):

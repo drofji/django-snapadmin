@@ -65,7 +65,8 @@ Declaring models
         (a method decorator for a computed,
         display-only column — the decorator form of ``SnapFunctionField``, works
         on either door; ``show_in_form=True`` adds it read-only to the change
-        form, an argument it cannot use raises ``TypeError``), ``EsStorageMode``, ``APIToken``, ``ErrorEvent``, the ES
+        form, an argument it cannot use raises ``TypeError``), ``EsMirrorMixin``
+        (Elasticsearch mirror for a plain ``@snap_model`` model), ``EsStorageMode``, ``APIToken``, ``ErrorEvent``, the ES
         manager/queryset.
     ``snapadmin.es``
         The Elasticsearch integration's model-layer pieces — ``EsStorageMode``,
@@ -73,6 +74,7 @@ Declaring models
         ``snapadmin.models`` (#SIMPL1f) for size, and re-exported from there
         unchanged: ``from snapadmin.models import EsManager`` keeps working, and
         this is the module to read when working on the ES integration itself.
+        ``snapadmin.es.mirror`` holds ``EsMirrorMixin`` and the process-wide ES state.
     ``snapadmin.retention``
         The GDPR retention purge (permanent deletion) shared by ``SnapModel``
         and ``@snap_model(data_retention_days=...)``.
@@ -148,6 +150,10 @@ APIs
         naming the field instead of escaping as a 500. Always on for SnapAdmin's
         own endpoints; ``snap_exception_handler`` is the drop-in DRF
         ``EXCEPTION_HANDLER`` for a project's own views.
+    ``snapadmin.login``
+        Login forms with failed-login limits (``LoginGuardMixin``,
+        ``GuardedAuthenticationForm``), built on ``limits.login_guard``. Import
+        only once apps are ready.
     ``snapadmin.limits``
         A cache-backed quota primitive — ``reserve(key, windows, concurrency)``
         for per-tenant/per-token limits across several time windows at once
@@ -246,6 +252,9 @@ Operations
         ``manage.py snap_migrate`` and the sharded branch of
         ``manage.py snapadmin_db_backup`` — both touch every shard's
         **primary** only, never a replica.
+    ``snapadmin.heartbeat``
+        Dead man's switch: pings an external monitor, which alarms when the pings
+        stop (``SNAPADMIN_HEARTBEAT_*``, task ``snapadmin.send_heartbeat``).
     ``snapadmin.tasks`` · ``snapadmin.celery_compat``
         Celery tasks and Beat schedules (``[celery]`` extra). The module imports
         without Celery: the compat shim keeps the task names and runs a task
@@ -275,7 +284,8 @@ Operations
         whose default is ``use_all_tenants()``. ``use_all_tenants()`` is the one
         explicit, audited bypass, reserved for background code whose job is
         inherently cross-tenant (the retention purge, the Elasticsearch
-        reindex). Isolation is *logical*, not physical — see ``SECURITY.md``.
+        reindex). ``SNAPADMIN_TENANT_BIND_HOOK`` hands the bound tenant to the
+        database, for row-level security. Isolation is *logical*, not physical — see ``SECURITY.md``.
     ``snapadmin.conf``
         The single accessor for every ``SNAPADMIN_*`` setting:
         ``get_setting(name, default)`` resolves an explicit Django setting,
@@ -292,8 +302,8 @@ Operations
         made ``SNAPADMIN_PROFILE = "api"`` invert to "API off" at 1.0 — so
         ``"full"`` and an unset profile are no longer the same thing.
     ``snapadmin.checks``
-        Django system checks — warnings ``snapadmin.W001``…``W042``, errors
-        ``snapadmin.E001``…``E032`` and infos ``I001``…``I003`` catch
+        Django system checks — warnings ``snapadmin.W001``…``W046``, errors
+        ``snapadmin.E001``…``E034`` and infos ``I001``…``I003`` catch
         misconfiguration at startup, so read
         them before debugging behaviour. The masking checks are *errors* because
         a mistyped rule fails open: it masks nothing and says nothing.
@@ -316,7 +326,8 @@ Operations
         backups configured while ``SNAPADMIN_BACKUP_ENABLED`` is off, ``W024``
         an ``env`` part with no file behind ``SNAPADMIN_BACKUP_ENV_FILE``,
         ``W025`` a model with masked fields behind a hand-written admin that
-        does not mask, ``E032`` the removed ``admin_sections``, ``W027`` a
+        does not mask (or has field guards it does not apply; ``W045`` is the
+        same for inlines), ``E032`` the removed ``admin_sections``, ``W027`` a
         ``SNAPADMIN_STARTUP_REPORT`` that is not ``"auto"``/``True``/``False``. ``E027`` is
         ``SnapModel``'s ``EsManager`` and a project's own ``objects`` manager
         replacing each other silently — a mixin's scoping manager hidden, or a
@@ -399,7 +410,9 @@ Management commands
     ``snapadmin_db_backup``, ``snapadmin_purge_expired_data``, ``snapadmin_send_error_digest``,
     ``snapadmin_restore``, ``snapadmin_rollback``, ``snapadmin_subject_request``,
     ``snapadmin_encryption_key``, ``snapadmin_encrypt_fields``, ``snap_migrate``,
-    ``snapadmin_age_keygen``.
+    ``snapadmin_age_keygen``, ``snapadmin_redact_history``.
+    ``snapadmin_redact_history`` removes hidden values from old admin history
+    (dry run unless ``--confirm``).
     ``snapadmin_restore``/``snapadmin_rollback`` are dry-run by
     default — pass ``--confirm`` to actually restore or roll back.
     ``snap_migrate`` runs ``migrate`` against every ``SNAPADMIN_SHARDING`` shard's
@@ -437,7 +450,9 @@ API-token admin is offered; unset follows REST/GraphQL), ``SNAPADMIN_ES_*`` (Ela
 fallback), ``SNAPADMIN_BACKUP_*``, ``SNAPADMIN_RESTORE_SNAPSHOT_*``
 (the pre-restore safety net), ``SNAPADMIN_ERROR_*`` and
 ``SNAPADMIN_HEALTH_ALERT_*`` / ``SNAPADMIN_ALERT_*`` (monitoring and alert
-delivery), ``SNAPADMIN_PURGE_EXTERNAL`` (an external scheduler runs the
+delivery), ``SNAPADMIN_HEARTBEAT_*`` / ``SNAPADMIN_HEALTH_CELERY_PROBE``,
+``SNAPADMIN_LOGIN_*`` / ``SNAPADMIN_CLIENT_IP_RESOLVER`` (failed-login limits),
+``SNAPADMIN_PURGE_EXTERNAL`` (an external scheduler runs the
 retention purge), ``SNAPADMIN_AUDIT_*`` and
 ``SNAPADMIN_MASKED_FIELDS`` / ``SNAPADMIN_MASKING_RULES`` (audit and PII),
 ``SNAPADMIN_ENCRYPTION`` (one dict: the field-encryption keyset and where it is
@@ -506,6 +521,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "APIToken": "snapadmin.models",
     "SnapEsUnavailable": "snapadmin.models",
     "SnapPurgeError": "snapadmin.models",
+    "EsMirrorMixin": "snapadmin.models",
     # Field types (snapadmin.fields)
     "SnapField": "snapadmin.fields",
     "SnapCharField": "snapadmin.fields",

@@ -781,6 +781,9 @@ msgstr "Хранилище недоступно. Изменение не сох�
 msgid "The storage backend is unavailable."
 msgstr "Хранилище данных недоступно."
 
+msgid "Too many failed login attempts. Please try again later."
+msgstr "Слишком много неудачных попыток входа. Повторите попытку позже."
+
 #~ msgid "English"
 #~ msgstr "Английский"
 

@@ -37,12 +37,14 @@ module; it is simply invisible to every tenant until something assigns it.
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction, sync_to_async
+from django.db import connections
 from django.db import models as django_models
+from django.db.backends.signals import connection_created
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
@@ -146,6 +148,121 @@ def use_all_tenants() -> Iterator[None]:
         yield
     finally:
         _current_tenant.reset(token)
+
+
+# ── SNAPADMIN_TENANT_BIND_HOOK (#26) ─────────────────────────────────────────
+
+_SIGNAL_UID = "snapadmin.tenant_bind_hook"
+#: "No value applied to this connection" — distinct from an applied ``None``.
+_NOTHING = object()
+#: Transaction control carries no data, and a rollback must get through even when
+#: the hook cannot run (an aborted transaction, or the hook itself failing).
+_TRANSACTION_SQL = ("BEGIN", "SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO SAVEPOINT ")
+
+
+class _TenantHookWrapper:
+    """One connection's ``execute_wrappers`` entry: tell the database the bound tenant.
+
+    Lazy by design: nothing happens at bind or reset. Before a query the context's
+    tenant is compared with what this connection was last told, and the hook runs
+    only on a difference. A hook that raises stops the query.
+    """
+
+    def __init__(self) -> None:
+        self._busy = False
+        self.forget()
+
+    def forget(self) -> None:
+        self._value: Any = _NOTHING
+        # The on_commit entry that tracks the transaction the value was applied in.
+        self._marker: Any = None
+
+    def __call__(
+        self, execute: Any, sql: Any, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        if not self._busy and not str(sql).startswith(_TRANSACTION_SQL):
+            self._apply(context["connection"])
+        return execute(sql, params, many, context)
+
+    def _is_current(self, connection: Any, value: Any) -> bool:
+        old = self._value
+        # Type as well as value: 1, "1" and True are three different tenants.
+        if old is not value and not (type(old) is type(value) and old == value):
+            return False
+        if not connection.in_atomic_block:
+            # A value applied inside a transaction may have ended with it.
+            return self._marker is None and connection.get_autocommit()
+        # Django drops the entry on commit, rollback, savepoint rollback and close.
+        # Manual transaction management ends transactions without dropping it.
+        return connection.commit_on_exit and any(
+            entry[1] is self._marker for entry in connection.run_on_commit
+        )
+
+    def _apply(self, connection: Any) -> None:
+        hook = get_setting("SNAPADMIN_TENANT_BIND_HOOK", None)
+        if not hook:
+            return
+        value = get_current_tenant()
+        if self._is_current(connection, value):
+            return
+        self.forget()
+        marker = None
+        if connection.in_atomic_block:
+
+            def marker() -> None:
+                pass
+
+            # Registered before the hook, so it lives and dies with the same savepoints.
+            connection.on_commit(marker)
+        self._busy = True
+        try:
+            (import_string(hook) if isinstance(hook, str) else hook)(value, connection)
+        finally:
+            self._busy = False
+        self._value, self._marker = value, marker
+
+
+def _attach_tenant_hook(connection: Any, **kwargs: Any) -> None:
+    """``connection_created`` receiver. Never queries."""
+    for wrapper in connection.execute_wrappers:
+        if isinstance(wrapper, _TenantHookWrapper):
+            wrapper.forget()
+            return
+    # First, not last: ``execute_wrapper()`` pops the last entry on exit, and a
+    # connection may be opened inside such a block.
+    connection.execute_wrappers.insert(0, _TenantHookWrapper())
+
+
+def _install_tenant_bind_hook() -> None:
+    """Wire ``SNAPADMIN_TENANT_BIND_HOOK`` into every connection; no-op when unset."""
+    if not get_setting("SNAPADMIN_TENANT_BIND_HOOK", None):
+        return
+    connection_created.connect(_attach_tenant_hook, dispatch_uid=_SIGNAL_UID)
+    for connection in connections.all(initialized_only=True):
+        _attach_tenant_hook(connection)
+
+
+def _iterate_as(tenant: Any, iterable: Iterable[Any]) -> Iterable[Any]:
+    """``iterable`` with ``tenant`` bound while each item is produced.
+
+    For a streaming response, consumed after the request's binding is gone. Bound
+    around each ``next()``, not around the whole generator, whose context would
+    leak into the consumer between steps. With no tenant there is nothing to rebind.
+    """
+    if tenant is None:
+        return iterable
+    return _bound_steps(tenant, iterable)
+
+
+def _bound_steps(tenant: Any, iterable: Iterable[Any]) -> Iterator[Any]:
+    iterator = iter(iterable)
+    done = object()
+    while True:
+        with use_tenant(tenant):
+            item = next(iterator, done)
+        if item is done:
+            return
+        yield item
 
 
 #: What a cross-tenant background job tells :func:`_background_context` it is.

@@ -87,28 +87,28 @@ class TestEsErrorLogging:
     @override_settings(ELASTICSEARCH_ENABLED=True)
     def test_ensure_index_failure_logged(self):
         with patch.object(Product, "get_es_client", side_effect=Exception("es down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             Product._ensure_es_index_and_mapping()
         assert log.warning.call_args.args[0] == "es_ensure_index_failed"
 
     @override_settings(ELASTICSEARCH_ENABLED=True)
     def test_index_document_failure_logged(self, product):
         with patch.object(Product, "get_es_client", side_effect=Exception("es down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             product.index_in_es()
         assert log.warning.call_args.args[0] == "es_index_document_failed"
 
     @override_settings(ELASTICSEARCH_ENABLED=True)
     def test_delete_document_failure_logged(self, product):
         with patch.object(Product, "get_es_client", side_effect=Exception("es down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             product.delete_from_es()
         assert log.warning.call_args.args[0] == "es_delete_document_failed"
 
     @override_settings(ELASTICSEARCH_ENABLED=True)
     def test_search_failure_logged_with_db_fallback(self, product):
         with patch.object(Product, "get_es_client", side_effect=Exception("es down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             Product.es_search("anything")
         assert log.warning.call_args.args[0] == "es_search_failed"
         assert log.warning.call_args.kwargs["fallback"] == "db"
@@ -116,7 +116,7 @@ class TestEsErrorLogging:
     @override_settings(ELASTICSEARCH_ENABLED=True)
     def test_search_failure_logged_and_raised_for_es_only(self):
         with patch.object(SearchLog, "get_es_client", side_effect=Exception("es down")), \
-                patch("snapadmin.models.logger") as log, \
+                patch("snapadmin.es.mirror.logger") as log, \
                 pytest.raises(SnapEsUnavailable):
             SearchLog.es_search("anything")
         assert log.warning.call_args.kwargs["fallback"] == "none"

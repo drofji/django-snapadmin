@@ -189,7 +189,12 @@ def startup_facts(*, probes: bool = False) -> dict:
                 "ignore", message="Accessing the database during app initialization"
             )
             results = diagnostics.collect(health_only=True, verbose=False)
-        facts["health"] = {collector.name: data.get("ok") is True for collector, data in results}
+        facts["health"] = {
+            collector.name: data.get("ok") is True
+            for collector, data in results
+            # A switched-off probe reports no verdict; it is not a failing one.
+            if "ok" in data or data.get("enabled") is not False
+        }
     return facts
 
 

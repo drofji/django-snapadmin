@@ -439,7 +439,7 @@ class TestDispatch:
 
         with patch.object(alerts, "logger") as log:
             dispatch(_alert(), [Exploding()])
-        assert log.warning.call_args.kwargs["error"] == "ValueError: bad payload"
+        assert log.warning.call_args.kwargs["error"] == "ValueError"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

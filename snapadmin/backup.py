@@ -1629,6 +1629,17 @@ def _active_destinations(config: BackupConfig) -> list[str]:
 _AD_HOC_KEY = "ad_hoc"
 
 
+def _last_backup_time(state: dict, dest: str) -> datetime | None:
+    """The newest scheduled or ``--ad-hoc`` backup of ``dest``, if it ever had one."""
+    last_run, _ = _state_times(state.get(dest))
+    times = [
+        datetime.fromisoformat(value)
+        for value in (last_run, state.get(_AD_HOC_KEY, {}).get(dest))
+        if value
+    ]
+    return max(times, default=None)
+
+
 def _overdue_destinations(config: BackupConfig, due: list[str]) -> list[str]:
     """Destinations skipped as not due although their last backup is too old.
 
@@ -1642,16 +1653,11 @@ def _overdue_destinations(config: BackupConfig, due: list[str]) -> list[str]:
     for dest in _active_destinations(config):
         if dest in due:
             continue
-        last_run, _ = _state_times(state.get(dest))
-        times = [
-            datetime.fromisoformat(value)
-            for value in (last_run, state.get(_AD_HOC_KEY, {}).get(dest))
-            if value
-        ]
-        if not times:
+        last = _last_backup_time(state, dest)
+        if last is None:
             continue
         every_hours = getattr(config, _INTERVAL_ATTRS[dest])
-        age = now - max(times)
+        age = now - last
         if age > timedelta(hours=every_hours) * (1 + DUE_GRACE_FRACTION):
             overdue.append(dest)
             logger.warning(

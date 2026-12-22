@@ -800,6 +800,9 @@ msgstr "Le backend de stockage est indisponible. La modification n’a pas été
 msgid "The storage backend is unavailable."
 msgstr "Le backend de stockage est indisponible."
 
+msgid "Too many failed login attempts. Please try again later."
+msgstr "Trop de tentatives de connexion échouées. Veuillez réessayer plus tard."
+
 #~ msgid "English"
 #~ msgstr "Anglais"
 

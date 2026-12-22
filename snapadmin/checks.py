@@ -10,6 +10,7 @@ actionable hint. Everything here is advisory: a warning never blocks boot, and
 each check is a no-op when its feature is unconfigured.
 """
 
+import inspect
 import os
 import re
 import stat
@@ -29,7 +30,14 @@ from snapadmin.conf import (
     REST_API_ENABLED_DEFAULT,
     get_setting,
 )
-from snapadmin.registry import get_model_meta, is_registered, is_snap_model, meta_for
+from snapadmin.limits import DEFAULT_LOGIN_LIMITS, _login_limits_problem
+from snapadmin.registry import (
+    get_model_meta,
+    is_es_mirrored,
+    is_registered,
+    is_snap_model,
+    meta_for,
+)
 
 
 def _resolve_model(dotted: str):
@@ -408,10 +416,12 @@ def check_nesting_active_site(app_configs, **kwargs):
 
     from django.contrib.admin.sites import all_sites, site as default_site
 
+    # ``admin.site`` is a lazy proxy; ``all_sites`` holds the object behind it.
+    default = getattr(default_site, "_wrapped", default_site)
     other_sites = sorted(
         getattr(s, "name", repr(s))
         for s in all_sites
-        if s is not default_site and getattr(s, "_registry", None)
+        if s is not default and getattr(s, "_registry", None)
     )
     if not other_sites:
         return []
@@ -1081,6 +1091,77 @@ def check_retention_purge_scheduled(app_configs, **kwargs):
             "'manage.py snapadmin_purge_expired_data' from an external cron and "
             "declare it with SNAPADMIN_PURGE_EXTERNAL = True.",
             id="snapadmin.W012",
+        )
+    ]
+
+
+def check_heartbeat_scheduled(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W043``: a heartbeat URL is set, but Beat never pings it."""
+    if not get_setting("SNAPADMIN_HEARTBEAT_URL", None):
+        return []
+    beat_schedule = getattr(settings, "CELERY_BEAT_SCHEDULE", None) or {}
+    if any(
+        isinstance(entry, dict) and entry.get("task") == "snapadmin.send_heartbeat"
+        for entry in beat_schedule.values()
+    ):
+        return []
+    return [
+        Warning(
+            "SNAPADMIN_HEARTBEAT_URL is set, but no CELERY_BEAT_SCHEDULE entry runs "
+            "snapadmin.send_heartbeat — the monitor gets no pings.",
+            hint="Add a CELERY_BEAT_SCHEDULE entry for the 'snapadmin.send_heartbeat' task "
+            "(see docs/index.html#heartbeat). With a database scheduler (django-celery-beat) "
+            "create it there and add 'snapadmin.W043' to SILENCED_SYSTEM_CHECKS.",
+            id="snapadmin.W043",
+        )
+    ]
+
+
+def check_login_guard_proxy(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W044``: the admin login guard runs behind a proxy and takes the
+    proxy's address for the client's."""
+    behind_proxy = getattr(settings, "SECURE_PROXY_SSL_HEADER", None) or getattr(
+        settings, "USE_X_FORWARDED_HOST", False
+    )
+    if (
+        not get_setting("SNAPADMIN_LOGIN_GUARD_ADMIN", False)
+        or not behind_proxy
+        or get_setting("SNAPADMIN_CLIENT_IP_RESOLVER", None)
+    ):
+        return []
+    return [
+        Warning(
+            "The admin login guard is on and the settings point to a proxy, but "
+            "SNAPADMIN_CLIENT_IP_RESOLVER is unset — every client has the proxy's address, "
+            "so a few failed logins by anyone refuse everybody's.",
+            hint="Set SNAPADMIN_CLIENT_IP_RESOLVER to a callable returning the address your "
+            "trusted proxy added (see docs/index.html#login-guard), or add 'snapadmin.W044' "
+            "to SILENCED_SYSTEM_CHECKS if REMOTE_ADDR already is the client's.",
+            id="snapadmin.W044",
+        )
+    ]
+
+
+def check_login_guard_installed(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W046``: the admin login guard is on, but the default admin site
+    uses a login form without it."""
+    if not get_setting("SNAPADMIN_LOGIN_GUARD_ADMIN", False) or not apps.is_installed(
+        "django.contrib.admin"
+    ):
+        return []
+    from django.contrib import admin
+
+    from snapadmin.login import LoginGuardMixin
+
+    form = admin.site.login_form
+    if form is not None and issubclass(form, LoginGuardMixin):
+        return []
+    return [
+        Warning(
+            "SNAPADMIN_LOGIN_GUARD_ADMIN is True, but admin.site.login_form was replaced "
+            "after startup by a form without the guard — admin logins are not limited.",
+            hint="Put snapadmin.login.LoginGuardMixin first in the bases of that form.",
+            id="snapadmin.W046",
         )
     ]
 
@@ -2237,6 +2318,40 @@ _E026_ESCAPE = (
 )
 
 
+def check_es_mirror_models(app_configs, **kwargs) -> list[CheckMessage]:
+    """``EsMirrorMixin`` outside ``SnapModel``: no ``ES_ONLY`` (``E033``), and the
+    model must be registered (``E034``)."""
+    from snapadmin.models import EsStorageMode
+
+    errors: list[CheckMessage] = []
+    for model in apps.get_models():
+        if not is_es_mirrored(model) or is_snap_model(model):
+            continue
+        label = model._meta.label
+        if getattr(model, "es_storage_mode", None) == EsStorageMode.ES_ONLY:
+            errors.append(
+                Error(
+                    f"{label} uses EsMirrorMixin with es_storage_mode = ES_ONLY, which "
+                    "only a SnapModel subclass supports; saving, deleting, reindexing "
+                    "and purging it raise ImproperlyConfigured.",
+                    hint="Use EsStorageMode.DUAL, or subclass SnapModel.",
+                    obj=model,
+                    id="snapadmin.E033",
+                )
+            )
+        if not is_registered(model):
+            errors.append(
+                Error(
+                    f"{label} uses EsMirrorMixin but is not registered: it would be "
+                    "mirrored, while the reindex and the API do not see it.",
+                    hint="Decorate it with @snap_model().",
+                    obj=model,
+                    id="snapadmin.E034",
+                )
+            )
+    return errors
+
+
 def check_es_mapping_present(app_configs, **kwargs) -> list[CheckMessage]:
     """Refuse an Elasticsearch mirror that would index nothing but the id (``E026``).
 
@@ -2632,8 +2747,61 @@ def check_backup_env_file_present(app_configs, **kwargs) -> list[CheckMessage]:
     ]
 
 
+def _guarded_sides(model) -> set[str]:
+    """The sides (``read``, ``write``) some field of ``model`` has a permission guard on."""
+    from snapadmin.masking import _field_rules
+
+    rules = _field_rules(model)
+    if not isinstance(rules, dict):
+        return set()
+    return {
+        side
+        for rule in rules.values()
+        if isinstance(rule, dict)
+        for side, permission in rule.items()
+        if permission
+    }
+
+
+def check_inlines_use_field_guards(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W045``: an inline edits a model with masked or read-guarded
+    fields without the guard, so the parent's form shows them raw.
+
+    Reads each admin's ``inlines`` on every ``AdminSite``; an inline returned only
+    by a dynamic ``get_inlines()`` cannot be seen.
+    """
+    from django.contrib.admin.sites import all_sites
+
+    from snapadmin.masking import _HiddenFieldsAdminMixin, get_masked_fields
+
+    offenders: set[str] = set()
+    for site in all_sites:
+        for model_admin in getattr(site, "_registry", {}).values():
+            for inline in getattr(model_admin, "inlines", None) or ():
+                model = getattr(inline, "model", None)
+                if model is None or issubclass(inline, _HiddenFieldsAdminMixin):
+                    continue
+                masked = get_masked_fields(model._meta.app_label, str(model._meta.model_name))
+                if masked or "read" in _guarded_sides(model):
+                    offenders.add(
+                        f"{inline.__module__}.{inline.__qualname__} ({model._meta.label})"
+                    )
+    if not offenders:
+        return []
+    return [
+        Warning(
+            f"{_format_labels(sorted(offenders))}: an inline of a model with masked or "
+            "read-guarded fields has no field guard — the parent's change form shows "
+            "those values.",
+            hint="Add snapadmin.admin.SnapGuardedInlineMixin as the first base of the inline, "
+            "or derive it from SnapTabularInline / SnapStackedInline.",
+            id="snapadmin.W045",
+        )
+    ]
+
+
 def check_masked_models_use_masking_admin(app_configs, **kwargs) -> list[CheckMessage]:
-    """Warn: a model with masked fields is served by an admin that does not mask.
+    """Warn: a model with masked or guarded fields is served by an admin that does neither.
 
     Masking lives in :class:`~snapadmin.models.PIIMaskingAdminMixin`, which
     only generated admins get automatically. A hand-written ``ModelAdmin`` —
@@ -2641,6 +2809,7 @@ def check_masked_models_use_masking_admin(app_configs, **kwargs) -> list[CheckMe
     field ``SNAPADMIN_MASKED_FIELDS`` / ``SNAPADMIN_MASKING_RULES`` names, and
     every encrypted field, with nothing to say so (#EXT2g). Checked on every
     ``AdminSite`` the project instantiated, not only the default one.
+    ``api_field_permissions`` guards live in the same mixin, so they count too.
     """
     from django.contrib.admin.sites import all_sites
 
@@ -2654,15 +2823,17 @@ def check_masked_models_use_masking_admin(app_configs, **kwargs) -> list[CheckMe
         ]
         if not admins or all(isinstance(a, PIIMaskingAdminMixin) for a in admins):
             continue
-        if get_masked_fields(model._meta.app_label, str(model._meta.model_name)):
+        masked = get_masked_fields(model._meta.app_label, str(model._meta.model_name))
+        if masked or _guarded_sides(model) & {"read", "write"}:
             offenders.append(model._meta.label)
     if not offenders:
         return []
     return [
         Warning(
-            f"Masked fields are configured for {_format_labels(sorted(offenders))}, but the "
-            "ModelAdmin serving it is hand-written without PIIMaskingAdminMixin — the "
-            "admin shows those values unmasked.",
+            "Masked fields or api_field_permissions guards are configured for "
+            f"{_format_labels(sorted(offenders))}, but the ModelAdmin serving it is "
+            "hand-written without PIIMaskingAdminMixin — the admin shows those values "
+            "unmasked and ignores the guards.",
             hint="Add snapadmin.models.PIIMaskingAdminMixin as the first base of that "
             "ModelAdmin (class UserAdmin(PIIMaskingAdminMixin, BaseUserAdmin)).",
             id="snapadmin.W025",
@@ -2739,6 +2910,8 @@ _NUMERIC_SETTINGS: dict[str, type] = {
     "SNAPADMIN_EXPORT_MAX_ROWS": int,
     "SNAPADMIN_FETCH_BY_MAX_VALUES": int,
     "SNAPADMIN_HEALTH_ALERT_COOLDOWN_MINUTES": int,
+    "SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS": float,
+    "SNAPADMIN_HEARTBEAT_TIMEOUT": float,
     "SNAPADMIN_IMPORT_CHUNK_SIZE": int,
     "SNAPADMIN_RESTORE_SNAPSHOT_KEEP": int,
     "SNAPADMIN_ALERT_WEBHOOK_TIMEOUT": float,
@@ -2771,12 +2944,108 @@ def _clock_problem(value: object) -> bool:
     return value is not None and not callable(value)
 
 
+def _bind_hook_problem(value: object) -> str:
+    """Why ``SNAPADMIN_TENANT_BIND_HOOK`` can never be called, or ``""``."""
+    if not value:
+        return ""  # unset: nothing is installed
+    if isinstance(value, str):
+        try:
+            value = import_string(value)
+        except Exception as exc:  # a module may raise anything while importing
+            return f"cannot be imported ({type(exc).__name__})"
+    if not callable(value):
+        return "is not callable"
+    if inspect.iscoroutinefunction(value) or inspect.iscoroutinefunction(
+        vars(type(value)).get("__call__")
+    ):
+        return "is async, so it would never run"
+    try:
+        inspect.signature(value).bind(None, None)
+    except TypeError:
+        return "does not accept (tenant, connection)"
+    except ValueError:  # a builtin without a signature: nothing to check
+        pass
+    return ""
+
+
+def _heartbeat_url_problem(value: object) -> bool:
+    """Whether ``SNAPADMIN_HEARTBEAT_URL`` is set to something no ping can reach."""
+    if value is None or value == "":
+        return False  # off
+    if not isinstance(value, str):
+        return True
+    try:
+        parts = urlparse(value)
+        parts.port  # noqa: B018 - raises ValueError on a port that is not a number
+    except ValueError:
+        return True
+    return parts.scheme not in ("http", "https") or not parts.hostname
+
+
+def _ip_resolver_problem(value: object) -> str:
+    """Why ``SNAPADMIN_CLIENT_IP_RESOLVER`` can never name an address, or ``""``."""
+    if not value:
+        return ""  # unset: REMOTE_ADDR
+    if isinstance(value, str):
+        try:
+            value = import_string(value)
+        except Exception as exc:  # a module may raise anything while importing
+            return f"cannot be imported ({type(exc).__name__})"
+    if not callable(value):
+        return "is not callable"
+    if inspect.iscoroutinefunction(value):
+        return "is async, so it would never run"
+    return ""
+
+
+def _login_setting_errors() -> list[CheckMessage]:
+    errors: list[CheckMessage] = []
+    limits = get_setting("SNAPADMIN_LOGIN_LIMITS", None)
+    problem = "" if limits is None else _login_limits_problem(limits)
+    if not problem and limits is not None:
+        unknown = sorted(repr(key) for key in limits if key not in DEFAULT_LOGIN_LIMITS)
+        if unknown:
+            problem = f"has unknown keys: {', '.join(unknown)}"
+    if problem:
+        errors.append(
+            Error(
+                f"SNAPADMIN_LOGIN_LIMITS {problem} — the limit you meant does not apply, "
+                "or every guarded login fails.",
+                hint="Map 'account_ip', 'account' and 'ip' to {period_seconds: count}, or to "
+                "None to switch that counter off.",
+                id="snapadmin.E029",
+            )
+        )
+    problem = _ip_resolver_problem(get_setting("SNAPADMIN_CLIENT_IP_RESOLVER", None))
+    if problem:
+        errors.append(
+            Error(
+                f"SNAPADMIN_CLIENT_IP_RESOLVER {problem} — guarded logins would fail or lose "
+                "their per-address limits.",
+                hint="Set a callable resolver(request) returning the client address, its "
+                "dotted path, or leave it unset.",
+                id="snapadmin.E029",
+            )
+        )
+    return errors
+
+
 def check_setting_values(app_configs, **kwargs) -> list[CheckMessage]:
     """``snapadmin.E029``: a numeric setting ``int()`` cannot read, a throttle
-    rate DRF cannot parse, a limits clock that cannot be called, or a
+    rate DRF cannot parse, a limits clock, tenant bind hook or client IP resolver that
+    cannot be called, malformed login limits, a heartbeat URL that is none, or a
     ``SNAPADMIN_TENANT_MODEL`` that names no model — all would otherwise fail at
     use time (or silently do nothing), far from their cause."""
-    errors: list[CheckMessage] = []
+    errors: list[CheckMessage] = _login_setting_errors()
+    if _heartbeat_url_problem(get_setting("SNAPADMIN_HEARTBEAT_URL", None)):
+        errors.append(
+            Error(  # the value is a secret: never print it
+                "SNAPADMIN_HEARTBEAT_URL is not an http(s) URL with a host — every "
+                "heartbeat would fail.",
+                hint="Set the monitor's ping URL (http:// or https://), or leave it unset.",
+                id="snapadmin.E029",
+            )
+        )
     clock = get_setting("SNAPADMIN_LIMITS_CLOCK", None)
     if _clock_problem(clock):
         errors.append(
@@ -2784,6 +3053,16 @@ def check_setting_values(app_configs, **kwargs) -> list[CheckMessage]:
                 f"SNAPADMIN_LIMITS_CLOCK is {clock!r}, which is not a callable — every "
                 "snapadmin.limits.reserve() with a window would fail.",
                 hint="Set a callable returning epoch seconds, its dotted path, or leave it unset.",
+                id="snapadmin.E029",
+            )
+        )
+    problem = _bind_hook_problem(get_setting("SNAPADMIN_TENANT_BIND_HOOK", None))
+    if problem:
+        errors.append(
+            Error(
+                f"SNAPADMIN_TENANT_BIND_HOOK {problem} — every database query would fail, "
+                "or the database would never be told the tenant.",
+                hint="Set a callable hook(tenant, connection), its dotted path, or leave it unset.",
                 id="snapadmin.E029",
             )
         )
@@ -2981,6 +3260,9 @@ ALL_CHECKS = [
     check_backup_sftp_dir,
     check_backup_schedule_cadence,
     check_retention_purge_scheduled,
+    check_heartbeat_scheduled,
+    check_login_guard_proxy,
+    check_login_guard_installed,
     check_plain_model_retention,
     check_snap_action_read_only_conflict,
     check_subject_paths,
@@ -3001,11 +3283,13 @@ ALL_CHECKS = [
     check_encrypted_field_usage,
     check_encrypted_fields_not_indexed,
     check_es_mapping_present,
+    check_es_mirror_models,
     check_extra_settings_admin_app,
     check_snap_model_manager_shadowing,
     check_backup_configured_but_disabled,
     check_backup_env_file_present,
     check_masked_models_use_masking_admin,
+    check_inlines_use_field_guards,
     check_admin_sections_removed,
     check_startup_report_setting,
     check_setting_values,

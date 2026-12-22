@@ -22,6 +22,9 @@ inbound API guard and an outbound client alike::
             return too_many_requests(retry_after=slot.retry_after)
         call_the_upstream_api()
 
+:func:`login_guard` builds the failed-login limits on the same counters (the
+form using it is :mod:`snapadmin.login`).
+
 Design notes
 ------------
 * **Fixed windows, not a sliding log.** Each ``(period_seconds, limit)`` pair
@@ -79,13 +82,18 @@ Design notes
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Optional
 
 from django.core.cache import BaseCache, caches
+from django.core.exceptions import ImproperlyConfigured
+from django.http import HttpRequest
+from django.utils.crypto import salted_hmac
 from django.utils.module_loading import import_string
 
 from snapadmin.conf import get_setting
@@ -104,6 +112,15 @@ SLIDING_BUCKETS = 10
 #: Cache-key prefix, namespacing this module's keys away from anything else a
 #: project stores in the same cache.
 _PREFIX = "snapadmin:limits"
+
+#: Failed logins allowed per ``{period_seconds: count}``, per counter of
+#: :func:`login_guard`. ``account_ip`` is the tight one; ``account`` is loose so
+#: that guessing from elsewhere does not easily lock a user out.
+DEFAULT_LOGIN_LIMITS: dict[str, dict[int, int]] = {
+    "account_ip": {300: 5},
+    "account": {3600: 50},
+    "ip": {300: 30},
+}
 
 
 def _cache_alias() -> str:
@@ -253,6 +270,8 @@ class Reservation:
     _concurrency_timeout: float = field(
         default=CONCURRENCY_TIMEOUT_SECONDS, repr=False, compare=False
     )
+    #: Sliding counters a granted reservation incremented, with their timeout.
+    _counted: list[tuple[str, int]] = field(default_factory=list, repr=False, compare=False)
 
     def __enter__(self) -> "Reservation":
         return self
@@ -270,6 +289,14 @@ class Reservation:
             return
         _decrement(self._cache, self._concurrency_key, timeout=self._concurrency_timeout)
         self._released = True
+
+    def _refund(self) -> None:
+        """Take a granted ``sliding=True`` reservation out of its windows, once."""
+        if self._cache is None:
+            return
+        while self._counted:
+            cache_key, timeout = self._counted.pop()
+            _decrement(self._cache, cache_key, timeout=timeout)
 
 
 def in_cooldown(key: str, *, cache_alias: Optional[str] = None) -> bool:
@@ -361,6 +388,151 @@ def reserve(
             _cache=cache,
             _concurrency_key=concurrency_key,
             _concurrency_timeout=concurrency_timeout,
+            _counted=counted,
         )
 
-    return Reservation(allowed=True)
+    return Reservation(allowed=True, _cache=cache, _counted=counted)
+
+
+def _is_positive_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _login_limits_problem(limits: object) -> str:
+    """Why ``limits`` cannot be read as login limits, or ``""``. Unknown keys aside."""
+    if not isinstance(limits, Mapping):
+        return "is not a mapping"
+    for kind in DEFAULT_LOGIN_LIMITS:
+        windows = limits.get(kind)
+        if windows is None:
+            continue
+        if not isinstance(windows, Mapping) or not all(
+            _is_positive_int(period) and _is_positive_int(count)
+            for period, count in windows.items()
+        ):
+            return f"[{kind!r}] is not a {{period_seconds: count}} mapping of positive integers"
+    return ""
+
+
+def _login_limits(limits: Optional[Mapping]) -> dict[str, Mapping[int, int]]:
+    """The windows of every counter that is on."""
+    if limits is None:
+        limits = get_setting("SNAPADMIN_LOGIN_LIMITS", None)
+    if limits is None:
+        limits = {}
+    problem = _login_limits_problem(limits)
+    if problem:
+        raise ImproperlyConfigured(f"SNAPADMIN_LOGIN_LIMITS {problem}.")
+    merged = {kind: limits.get(kind, default) for kind, default in DEFAULT_LOGIN_LIMITS.items()}
+    return {kind: windows for kind, windows in merged.items() if windows}
+
+
+def _client_ip(request: Optional[HttpRequest]) -> Optional[str]:
+    """The caller's address as counted, or ``None`` when it is unknown.
+
+    ``X-Forwarded-For`` is never read here: the client writes it. A project behind
+    a proxy names the address with ``SNAPADMIN_CLIENT_IP_RESOLVER``. An IPv6
+    address counts as its /64, which is what one subscriber usually holds.
+    """
+    if request is None:
+        return None
+    resolver = get_setting("SNAPADMIN_CLIENT_IP_RESOLVER", None)
+    if resolver:
+        if isinstance(resolver, str):
+            resolver = import_string(resolver)
+        raw = resolver(request)
+    else:
+        raw = request.META.get("REMOTE_ADDR")
+    try:
+        address = ipaddress.ip_address(str(raw).split("%")[0].strip())
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is None:
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def _login_key(kind: str, value: str) -> str:
+    digest = salted_hmac("snapadmin.login_guard", value, algorithm="sha256").hexdigest()
+    return f"login:{kind}:{digest}"
+
+
+@dataclass
+class LoginAttempt:
+    """The outcome of one :func:`login_guard` call.
+
+    ``retry_after`` is the longest wait in seconds of the limits that refused,
+    ``None`` when ``allowed``.
+    """
+
+    allowed: bool
+    retry_after: Optional[float] = None
+    _reservations: list[Reservation] = field(default_factory=list, repr=False, compare=False)
+
+    def succeeded(self) -> None:
+        """Take back this attempt, and only this one: the password was right.
+
+        Counters are never cleared, or logging in to an own account would reset
+        the limit on guessing other people's.
+        """
+        for reservation in self._reservations:
+            reservation._refund()
+
+
+def login_guard(
+    request: Optional[HttpRequest],
+    identifier: str,
+    *,
+    limits: Optional[Mapping] = None,
+    cache_alias: Optional[str] = None,
+) -> LoginAttempt:
+    """Count a login attempt **before** the password is checked::
+
+        attempt = login_guard(request, username)
+        if not attempt.allowed:
+            return too_many_attempts()
+        user = authenticate(request, username=username, password=password)
+        if user is not None:
+            attempt.succeeded()
+
+    Counting first is what stops parallel guesses; :meth:`LoginAttempt.succeeded`
+    gives the count back. Refused attempts are not counted.
+
+    ``identifier`` is what the caller typed (no user is looked up, so unknown and
+    existing accounts behave alike). ``limits`` replaces
+    ``SNAPADMIN_LOGIN_LIMITS`` (default :data:`DEFAULT_LOGIN_LIMITS`): a missing
+    key keeps its default, ``None`` or ``{}`` switches that counter off. Without a
+    usable client address only the ``account`` counter applies. Only keyed hashes
+    of the identifier and address reach the cache. Cache errors propagate.
+    """
+    account = unicodedata.normalize("NFKC", str(identifier)).strip().casefold()
+    address = _client_ip(request)
+    values = {
+        "account_ip": None if address is None else f"{account}\0{address}",
+        "account": account,
+        "ip": address,
+    }
+    granted: list[Reservation] = []
+    waits: list[float] = []
+    for kind, windows in _login_limits(limits).items():
+        value = values[kind]
+        if value is None:
+            continue
+        reservation = reserve(
+            _login_key(kind, value),
+            windows=dict(windows),
+            cache_alias=cache_alias,
+            sliding=True,
+        )
+        if reservation.allowed:
+            granted.append(reservation)
+        else:
+            logger.warning("login_throttled", kind=kind)
+            waits.append(reservation.retry_after or 0.0)
+    attempt = LoginAttempt(allowed=not waits, _reservations=granted)
+    if waits:
+        attempt.succeeded()  # nothing was tried, so nothing stays counted
+        attempt.retry_after = max(waits)
+    return attempt

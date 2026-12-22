@@ -144,7 +144,7 @@ with the `[graphql]` extra, the offline endpoints, the system checks and the `sn
 inventory. With `admin_enabled=True` you also get the
 [generated admin](https://drofji.github.io/django-snapadmin/#plain-admin) (masking, field guards,
 audit trail); without it you keep **your own** `ModelAdmin`. Elasticsearch mirroring needs
-`SnapModel`, and `?search=` reads the decorator's `search_fields`. The retention purge is opt-in:
+`SnapModel` or the `EsMirrorMixin` base class, and `?search=` reads the decorator's `search_fields`. The retention purge is opt-in:
 `@snap_model(data_retention_days=365, data_retention_field="counted_at")`
 [**permanently deletes**](https://drofji.github.io/django-snapadmin/#retention-plain) older rows.
 When you later move a model onto `SnapModel`, `snap_field()` gives a field you already have
@@ -203,6 +203,9 @@ silences it ([startup report](https://drofji.github.io/django-snapadmin/#startup
 > ⏱ **Nothing runs on a schedule by itself.** Backups, digests and the data purge are management
 > commands (`snapadmin_db_backup`, `snapadmin_purge_expired_data`, `snapadmin_send_error_digest`, …)
 > that need a Celery Beat entry or a cron line.
+
+`python manage.py snapadmin_redact_history` (dry run by default) removes hidden values from old admin
+history rows.
 > → [Background tasks & scheduling](https://drofji.github.io/django-snapadmin/#celery)
 
 ## Is your integration actually correct?
@@ -284,7 +287,9 @@ included
 [PII masking](https://drofji.github.io/django-snapadmin/#pii-masking) ·
 [backups](https://drofji.github.io/django-snapadmin/#backups) (with [daily/weekly/monthly retention](https://drofji.github.io/django-snapadmin/#backup-retention-tiers)) ·
 [alerts](https://drofji.github.io/django-snapadmin/#alert-channels) to email, Slack, Discord, Teams
-or Telegram · [structured logging](https://drofji.github.io/django-snapadmin/#logging) · 10 languages
+or Telegram · [heartbeat](https://drofji.github.io/django-snapadmin/#heartbeat) to a dead man's switch ·
+[failed-login limits](https://drofji.github.io/django-snapadmin/#login-guard) (opt-in) ·
+[structured logging](https://drofji.github.io/django-snapadmin/#logging) · 10 languages
 
 **🔐 Encrypted model fields** — `SnapEncrypted*Field` (eight types, behind the `[encryption]` extra)
 stores AES-256-GCM ciphertext in the column and hands your code the ordinary value; keys come from a
@@ -332,7 +337,7 @@ Adoption risk is the real question, so every answer below is something you can v
 | **A subject requests everything about them?** | [`snapadmin_subject_request export\|delete`](https://drofji.github.io/django-snapadmin/#gdpr-subject-request) walks every model's declared `subject_path` — deletion is dry-run by default and refuses up front if a protected relation would block it |
 | **Personal data in the API?** | [PII masking](https://drofji.github.io/django-snapadmin/#pii-masking) — declared once, masked in the admin, REST, GraphQL, exports **and** the audit trail |
 | **Only HR should see salary?** | [`api_field_permissions`](https://drofji.github.io/django-snapadmin/#field-permissions) — the field is absent for anyone lacking the permission, and a denied write answers `400` naming it |
-| **Multi-tenant SaaS?** | [Row-level tenant isolation](https://drofji.github.io/django-snapadmin/#multi-tenancy) with `tenant_scoped = True`: every generated surface is default-deny without a bound tenant. Logical isolation, not physical — and documented as plainly as the feature |
+| **Multi-tenant SaaS?** | [Row-level tenant isolation](https://drofji.github.io/django-snapadmin/#multi-tenancy) with `tenant_scoped = True`: every generated surface is default-deny without a bound tenant. Logical isolation, not physical — and documented as plainly as the feature; `SNAPADMIN_TENANT_BIND_HOOK` can add [PostgreSQL row-level security](https://drofji.github.io/django-snapadmin/#tenant-database-policy) behind it |
 | **Will it survive our load?** | Read-replica routing, estimated counts, paging caps, streaming exports and a [quota primitive](https://drofji.github.io/django-snapadmin/#quotas). There are **no published benchmark numbers**; `seed_large` + `benchmark_list_view` in the demo measure it on your hardware ([performance](https://drofji.github.io/django-snapadmin/#performance)) |
 | **Single sign-on?** | [SSO / OAuth2 login helper](https://drofji.github.io/django-snapadmin/#enterprise-config); auth is pluggable — JWT, session, or your own |
 | **How do we know it is up?** | Health probes, error-spike alerts and daily digests; `snapadmin-info --health-check` exits non-zero for your monitoring |

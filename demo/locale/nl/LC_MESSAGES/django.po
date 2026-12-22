@@ -518,6 +518,10 @@ msgstr "Basisinformatie"
 msgid "Advanced Settings"
 msgstr "Geavanceerde instellingen"
 
+#: core/settings.py
+msgid "Ping the external dead man's switch"
+msgstr "De externe dodemansknop pingen"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

@@ -793,6 +793,9 @@ msgstr "De opslagbackend is niet beschikbaar. De wijziging is niet opgeslagen."
 msgid "The storage backend is unavailable."
 msgstr "De opslagbackend is niet beschikbaar."
 
+msgid "Too many failed login attempts. Please try again later."
+msgstr "Te veel mislukte aanmeldpogingen. Probeer het later opnieuw."
+
 #~ msgid "English"
 #~ msgstr "Engels"
 

@@ -785,6 +785,9 @@ msgstr "Zaplecze przechowywania jest niedostępne. Zmiana nie została zapisana.
 msgid "The storage backend is unavailable."
 msgstr "Zaplecze magazynu danych jest niedostępne."
 
+msgid "Too many failed login attempts. Please try again later."
+msgstr "Zbyt wiele nieudanych prób logowania. Spróbuj ponownie później."
+
 #~ msgid "English"
 #~ msgstr "Angielski"
 

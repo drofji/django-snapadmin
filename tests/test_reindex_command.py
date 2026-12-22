@@ -60,7 +60,7 @@ class TestModelSelection:
             call_command("snapadmin_reindex", "--model", "demo.Nope")
 
     def test_non_snapmodel_errors(self):
-        with pytest.raises(CommandError, match="not a SnapModel"):
+        with pytest.raises(CommandError, match="no Elasticsearch mirror"):
             call_command("snapadmin_reindex", "--model", "auth.User")
 
     def test_no_es_models_reports_nothing(self, monkeypatch):

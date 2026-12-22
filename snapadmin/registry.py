@@ -84,6 +84,14 @@ def is_snap_model(model: type) -> bool:
     return isinstance(model, type) and issubclass(model, SnapModel)
 
 
+def is_es_mirrored(model: type) -> bool:
+    """Whether ``model`` carries the Elasticsearch mirror
+    (:class:`~snapadmin.es.mirror.EsMirrorMixin`, which ``SnapModel`` includes)."""
+    from snapadmin.es.mirror import EsMirrorMixin  # lazy: it declares a model
+
+    return isinstance(model, type) and issubclass(model, EsMirrorMixin)
+
+
 def meta_for(model: type) -> dict[str, Any]:
     """The metadata registered for ``model``; an empty dict when it has none.
 

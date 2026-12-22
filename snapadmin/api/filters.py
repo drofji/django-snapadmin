@@ -132,7 +132,7 @@ def _es_search_allowlist(user, model_class) -> tuple[str, ...] | None:
     mapped text field matches every field, so it is never allowed here.
     """
     es_fields = model_class._es_search_fields()
-    database_fields = model_class.get_admin_fields().search_fields
+    database_fields = model_class._es_fallback_search_fields()
     candidates = [name for name in dict.fromkeys([*es_fields, *database_fields]) if name != "*"]
 
     # A computed key can read a related object, so a hidden field one relation

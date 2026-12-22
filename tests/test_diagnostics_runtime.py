@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from unittest.mock import MagicMock
 
+import pytest
+
 from snapadmin.diagnostics import get_collector
 from snapadmin.diagnostics.runtime import _mask_url, _worker_names
 
@@ -22,6 +24,10 @@ class TestMaskUrl:
 
     def test_password_without_user_redacted(self):
         assert _mask_url("redis://:secret@host/0") == "redis://***@host/0"
+
+    @pytest.mark.parametrize("password", ["se/cret", "12/34", "12?34", "12#34"])
+    def test_an_unescaped_password_is_never_shown(self, password):
+        assert _mask_url(f"redis://:{password}@host:6379/0") == "…"
 
 
 class TestWorkerNames:
@@ -65,4 +71,4 @@ class TestCeleryCollector:
         monkeypatch.setattr("snapadmin.diagnostics.runtime._worker_names", _boom)
         data = _collect()
         assert data["workers_online"] == 0
-        assert "broker down" in data["error"]
+        assert data["error"] == "RuntimeError"

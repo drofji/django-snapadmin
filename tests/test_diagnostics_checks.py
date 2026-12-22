@@ -109,11 +109,13 @@ class TestInTheCommand:
     def test_section_is_rendered(self):
         assert "System checks" in self._run(sections=["checks"])
 
+    @pytest.mark.django_db(databases="__all__")
     def test_section_is_first(self):
         """It frames the rest of the report, so it leads — but as one short block."""
         text = self._run()
         assert text.splitlines()[0].endswith("System checks")
 
+    @pytest.mark.django_db(databases="__all__")
     def test_json_carries_the_summary(self):
         payload = json.loads(self._run(as_json=True, sections=["checks"]))
         assert payload["checks"]["ok"] is True

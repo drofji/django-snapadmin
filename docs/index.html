@@ -282,6 +282,7 @@
       <li><a href="#api-graphql">GraphQL API</a></li>
       <li><a href="#api-tokens">Token Management</a></li>
       <li><a href="#quotas">Quotas &amp; Rate Limits</a></li>
+      <li><a href="#login-guard">Failed-Login Limits</a></li>
       <li><a href="#bulk-import">Bulk Import</a></li>
       <li><a href="#elasticsearch">Elasticsearch (ES)</a></li>
       <li><a href="#offline">Offline Mode</a></li>
@@ -755,7 +756,7 @@ snapadmin-init --json             # machine-readable, for your own tooling</code
     <tbody>
       <tr><td><strong>What is being built, and what load must it carry</strong></td><td>Which models are hot, rows expected in a year, read/write ratio, peak concurrent users, whether the admin is an internal tool for ten staff or an operations console, how sensitive the data is, what the legal retention obligation is. Every row below is read against these answers.</td><td>Nothing — this is the conversation that decides which rows even apply</td></tr>
       <tr><td><strong><code>AUTH_USER_MODEL</code> — e-mail login or username?</strong></td><td>Decided before the first migration and painful afterwards: swapping the user model later is a data migration across every foreign key pointing at it. SnapAdmin never assumes <code>username</code> — its user API builds its field list from <code>UserModel.USERNAME_FIELD</code> and adds <code>email</code>/<code>first_name</code>/<code>last_name</code> only when the model defines them — so both work, but only you can say which. Decide at the same time whether customers and staff share one table.</td><td><code>AUTH_USER_MODEL</code>, <code>USERNAME_FIELD</code>, <code>AUTH_PASSWORD_VALIDATORS</code></td></tr>
-      <tr><td><strong>What guards the login door</strong></td><td>SnapAdmin implements <strong>no</strong> SSO, <strong>no</strong> second factor and <strong>no</strong> login rate limiting of its own — the admin login is Django's. <code>SNAPADMIN_SSO_PROVIDERS</code> only renders buttons for backends you already wired (allauth, social-auth, mozilla-django-oidc) and drops any entry whose URL is protocol-relative or outside <code>SNAPADMIN_SSO_ALLOWED_HOSTS</code>.</td><td><code>manage.py check --deploy</code>, session/CSRF cookie flags, brute-force protection (a proxy rule, <code>django-axes</code>, or a guard on <a href="#quotas"><code>snapadmin.limits</code></a>), who gets <code>is_staff</code> vs <code>is_superuser</code>, <code>SNAPADMIN_URL_PREFIX</code>, <code>SNAPADMIN_DASHBOARD_PUBLIC</code> (<code>False</code>)</td></tr>
+      <tr><td><strong>What guards the login door</strong></td><td>SnapAdmin implements <strong>no</strong> SSO and <strong>no</strong> second factor — the admin login is Django's. <a href="#login-guard">Failed-login limits</a> exist but are opt-in. <code>SNAPADMIN_SSO_PROVIDERS</code> only renders buttons for backends you already wired (allauth, social-auth, mozilla-django-oidc) and drops any entry whose URL is protocol-relative or outside <code>SNAPADMIN_SSO_ALLOWED_HOSTS</code>.</td><td><code>manage.py check --deploy</code>, session/CSRF cookie flags, brute-force protection (the <a href="#login-guard">login limits</a>, a proxy rule or <code>django-axes</code>), who gets <code>is_staff</code> vs <code>is_superuser</code>, <code>SNAPADMIN_URL_PREFIX</code>, <code>SNAPADMIN_DASHBOARD_PUBLIC</code> (<code>False</code>)</td></tr>
       <tr><td>Which surfaces are exposed at all</td><td>REST and GraphQL are off by default and each needs its extra. Generating a writable endpoint per model is a decision about attack surface, not a convenience.</td><td><a href="#profiles"><code>SNAPADMIN_PROFILE</code></a></td></tr>
       <tr><td><code>subject_path</code> on every registered model</td><td>Required, no default — <code>snapadmin.E011</code> fails <code>manage.py check</code> until it is answered. <em>What</em> the right path is, and which model is the subject, is a domain question.</td><td><a href="#gdpr-subject-request">Subject-access requests</a></td></tr>
       <tr><td>Who may write which fields</td><td>Unset means every field on every registered model is mass-assignable through the generated API. Fine for a demo, rarely right for real data; <code>snapadmin.W004</code> warns, but a warning is not a decision.</td><td><code>api_write_fields</code> / <code>api_exclude_fields</code> / <code>api_read_only</code></td></tr>
@@ -1003,7 +1004,7 @@ class Product(models.Model):
     <tr><td>Field flags — <code>searchable</code>, <code>filterable</code>, layout, wysiwyg sanitize-on-write, <code>required</code>, file-upload validators</td><td>✅</td><td>✅ every <code>Snap*Field</code> flag is settable through <code>snap_field()</code>; on a decorated plain model the admin-facing ones (<code>searchable</code>, <code>filterable</code>, layout) take effect in the generated admin (<code>admin_enabled=True</code>)</td></tr>
     <tr><td>PII masking</td><td>✅</td><td>✅ settings-driven, keyed by model — identical on both routes</td></tr>
     <tr><td><strong>Backups</strong></td><td>✅</td><td>✅ <strong>identical on both routes</strong> — the backup layer dumps the whole database with no model gate at all</td></tr>
-    <tr><td>Elasticsearch (<code>es_search()</code>, mirroring on save, <code>snapadmin_reindex</code>)</td><td>✅</td><td>❌ <strong>ES is not identical</strong> — no <code>EsManager</code> is attached; tracked as <a href="#rfc1g-gap">#RFC1g row 1</a>, retrofittable with an opt-in <code>EsMirrorMixin</code>, not yet shipped</td></tr>
+    <tr><td>Elasticsearch (<code>es_search()</code>, mirroring on save, <code>snapadmin_reindex</code>)</td><td>✅</td><td>✅ with the <a href="#es-mirror-mixin"><code>EsMirrorMixin</code></a> base class (<code>DUAL</code> only); the decorator alone does not mirror</td></tr>
     <tr><td>GDPR retention purge (<code>purge_expired()</code>)</td><td>✅</td><td>✅ opt in with <code>data_retention_days</code> or <code>data_retention_date_field</code> — see <a href="#retention-plain">retention on a plain model</a></td></tr>
     <tr><td>Generated admin (<code>register_all_admins()</code>), with PII masking, field guards and the audit trail</td><td>✅</td><td>✅ opt in with <code>admin_enabled=True</code> — see <a href="#plain-admin">the generated admin of a plain model</a></td></tr>
     <tr><td><code>formatted_id</code> on the model, <code>admin_overrides</code></td><td>✅</td><td>❌ model-side hooks of <code>SnapModel</code>; write your own <code>ModelAdmin</code> to override</td></tr>
@@ -1012,13 +1013,11 @@ class Product(models.Model):
   <details class="info" id="rfc1g-gap">
     <summary><span class="info-glyph">?</span> Why can't the decorator just attach these?</summary>
     <p><code>SnapModel</code> gets ES mirroring from its <strong>base class</strong> — an attached
-    manager, <code>Meta</code> hooks, <code>save()</code> overrides. A decorator running after the
-    class already exists has nothing to hook into the same way, so it needs an opt-in mixin of its
-    own, which has not shipped yet. That is why the decorator accepts no <code>es_*</code> keywords:
-    storing them would promise machinery that never runs. The retention purge and the generated admin
-    need no base class and are opt-in keywords. Needing the ❌ Elasticsearch row means subclassing
-    <code>SnapModel</code> — both routes end up in the same registry, so switching later changes
-    nothing else.</p>
+    <code>save()</code>/<code>delete()</code> and query methods. A decorator running after the class
+    already exists cannot add those, so a plain model inherits
+    <a href="#es-mirror-mixin"><code>EsMirrorMixin</code></a> for it. That is why the decorator accepts no
+    <code>es_*</code> keywords. The retention purge and the generated admin need no base class and are
+    opt-in keywords. <code>ES_ONLY</code> storage and tenant scoping still need <code>SnapModel</code>.</p>
   </details>
 
   <p>Links onward: <a href="#snap-fields">Snap Fields</a> (the flags themselves) ·
@@ -1847,6 +1846,10 @@ except SnapEsUnavailable:
   <code>es_index_name</code>, run <code>manage.py migrate</code> (it creates the index with
   <code>long</code>), then copy with Elasticsearch's <code>_reindex</code> API
   (<code>{"source": {"index": "old"}, "dest": {"index": "new"}}</code>) while writes are stopped.</p>
+  <p><strong>Key types since 0.1.0b12.</strong> Integer keys are mapped as <code>long</code>, every other key
+  (UUID, char, …) as <code>keyword</code>, for the document <code>id</code> and for foreign keys. An
+  older index of a model with such keys rejected its documents: delete the index and run
+  <code>manage.py snapadmin_reindex --model app.Model</code>.</p>
 
   </details>
 
@@ -2448,9 +2451,87 @@ with reserve(f"tenant:{tenant_id}", windows={60: 100, 3600: 1000}, concurrency=5
   --rate-limit N</code> management command (caps the "call to the external feed" to N runs per minute,
   plus a <code>concurrency=1</code> guard against two syncs racing the same feed).</p>
 
+  <!-- ── Failed-Login Limits ───────────────────────────────────────────────── -->
+  <h2 id="login-guard">🚪 Failed-Login Limits</h2>
+  <p>Limits guessing of passwords. Nothing is limited until you switch it on or use it.</p>
+  <pre><code># settings.py — guard the default admin site (default False)
+SNAPADMIN_LOGIN_GUARD_ADMIN = True
+
+# urls.py — your own login page
+from django.contrib.auth.views import LoginView
+from snapadmin.login import GuardedAuthenticationForm
+
+path("login/", LoginView.as_view(authentication_form=GuardedAuthenticationForm))</code></pre>
+  <p>An own form puts <code>LoginGuardMixin</code> first: <code>class MyForm(LoginGuardMixin,
+  AuthenticationForm)</code>. An own view calls the guard before checking the password:</p>
+  <pre><code>from django.contrib.auth import authenticate
+from snapadmin.limits import login_guard
+
+attempt = login_guard(request, username)
+if attempt.allowed:
+    user = authenticate(request, username=username, password=password)
+    if user is not None:
+        attempt.succeeded()</code></pre>
+  <p>A refused form raises the code <code>login_throttled</code> with <em>Too many failed login attempts.
+  Please try again later.</em></p>
+  <table>
+    <tr><th>Setting</th><th>Default</th><th>Description</th></tr>
+    <tr><td><code>SNAPADMIN_LOGIN_GUARD_ADMIN</code></td><td><code>False</code></td><td>Guard <code>admin.site</code>. A custom <code>AdminSite</code> sets <code>login_form</code> itself. Keep <code>"snapadmin"</code> after <code>"django.contrib.admin"</code> in <code>INSTALLED_APPS</code></td></tr>
+    <tr><td><code>SNAPADMIN_LOGIN_LIMITS</code></td><td><code>{"account_ip": {300: 5}, "account": {3600: 50}, "ip": {300: 30}}</code></td><td>Failures per <code>{period_seconds: count}</code> and counter. A missing key keeps its default; <code>None</code> or <code>{}</code> for a key switches that counter off. <code>login_guard(limits=...)</code> replaces the setting by the same rule. Example: <code>{"account": None}</code></td></tr>
+    <tr><td><code>SNAPADMIN_CLIENT_IP_RESOLVER</code></td><td><code>None</code></td><td>Callable or dotted path <code>(request) -&gt; str | None</code>. Default: <code>REMOTE_ADDR</code></td></tr>
+  </table>
+  <p>Behind a proxy, take the entry the <em>trusted</em> proxy added, never the first one:</p>
+  <pre><code># settings.py
+SNAPADMIN_CLIENT_IP_RESOLVER = "myproject.net.client_ip"
+
+# myproject/net.py — one trusted proxy; with N proxies use parts[-N]
+def client_ip(request):
+    parts = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")
+    return parts[-1].strip() or None</code></pre>
+  <ul>
+    <li>An attempt is counted before the password check; a success takes back only that attempt. Refused attempts are not counted.</li>
+    <li>Only keyed hashes of the name and address reach the cache. IPv6 counts per /64. Without a usable address only the account counter applies.</li>
+    <li>Counters live in <code>SNAPADMIN_LIMITS_CACHE_ALIAS</code>: use a shared cache (<code>LocMemCache</code> counts per process). A cache error makes the login fail; an evicted counter fails open.</li>
+    <li><strong>Not covered:</strong> direct <code>authenticate()</code> calls, DRF <code>BasicAuthentication</code>, other login views, SSO. An attacker rotating addresses can use up the account limit and lock that account for up to an hour (<code>"account": None</code> prefers availability). Users behind one NAT share 30 failures per 5 minutes.</li>
+  </ul>
+  <table>
+    <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
+    <tr><td><code>snapadmin.W044</code></td><td>Warning</td><td>The admin guard is on behind a proxy (<code>SECURE_PROXY_SSL_HEADER</code> or <code>USE_X_FORWARDED_HOST</code>) without a resolver</td></tr>
+    <tr><td><code>snapadmin.W046</code></td><td>Warning</td><td>The admin guard is on, but <code>admin.site.login_form</code> was replaced by a form without <code>LoginGuardMixin</code></td></tr>
+    <tr><td><code>snapadmin.E029</code></td><td>Error</td><td>Malformed limits, or a resolver that cannot be imported or called</td></tr>
+  </table>
+
   <!-- ── Elasticsearch ──────────────────────────────────────────────────────── -->
   <h2 id="elasticsearch">🔍 Elasticsearch Integration</h2>
   <p>SnapAdmin supports three Elasticsearch storage modes via <code>EsStorageMode</code>. Choose the mode per model based on your use case.</p>
+
+  <h3 id="es-mirror-mixin">Mirroring a plain model: <code>EsMirrorMixin</code></h3>
+  <p>A plain <code>@snap_model</code> model gets the mirror by inheriting <code>EsMirrorMixin</code>. No
+  migration is added; the default mode <code>DB_ONLY</code> does nothing.</p>
+  <pre><code>from django.db import models
+from snapadmin import EsMirrorMixin, EsStorageMode, snap_model
+
+@snap_model(search_fields=["sku"], subject_path=None)
+class Stock(EsMirrorMixin, models.Model):
+    sku = models.CharField(max_length=64)
+
+    es_storage_mode = EsStorageMode.DUAL
+    es_auto_mapping = True</code></pre>
+  <ul>
+    <li>The decorator takes no <code>es_*</code> keywords: set them as class attributes.</li>
+    <li>The database fallback searches the registered <code>search_fields</code> (without
+    <code>^ = @ $</code> prefixes). Results are loaded through the model's default manager, so its
+    filter applies.</li>
+    <li><strong>Warning:</strong> <code>es_count</code>, <code>es_aggregate</code> and
+    <code>es_scan(source=False)</code> answer from the index alone and bypass such a manager.</li>
+    <li><code>bulk_create</code>, <code>bulk_update</code> and <code>QuerySet.update</code> are not mirrored.</li>
+    <li>Tenant scoping stays <code>SnapModel</code>-only (<code>snapadmin.E009</code>).</li>
+  </ul>
+  <table>
+    <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
+    <tr><td><code>snapadmin.E033</code></td><td>Error</td><td>A mirror model that is not a <code>SnapModel</code> sets <code>ES_ONLY</code> (saving, deleting, reindexing and purging it also raise <code>ImproperlyConfigured</code>)</td></tr>
+    <tr><td><code>snapadmin.E034</code></td><td>Error</td><td>A concrete <code>EsMirrorMixin</code> model is not registered with <code>@snap_model</code></td></tr>
+  </table>
 
   <h3>Enable Elasticsearch</h3>
   <p>Add to your <code>settings.py</code> (or set via env vars):</p>
@@ -2977,7 +3058,7 @@ for order in Order.objects.select_related("customer"):   # 1 query, total
   raises — it is loud instead: <code>status="partial"</code>, a populated <code>failed</code> list,
   and one <code>error</code>-level log line with a stable marker.</p>
   <div class="callout callout-success">
-    <strong>One monitoring rule covers all six tasks:</strong> alert when <code>status != "ok"</code>,
+    <strong>One monitoring rule covers all seven tasks:</strong> alert when <code>status != "ok"</code>,
     page when the Celery task state is <code>FAILURE</code>.
   </div>
   <p>This closes a reported incident: a disabled backup schedule ran "successfully" for weeks with no
@@ -2996,6 +3077,7 @@ for order in Order.objects.select_related("customer"):   # 1 query, total
     <tr><td><code>snapadmin.send_error_digest</code></td><td><strong>You schedule it</strong></td><td>Daily grouped digest of captured error events</td></tr>
     <tr><td><code>snapadmin.send_health_alert</code></td><td><strong>You schedule it</strong> (e.g. every 5 min)</td><td>Probe subsystem health (DB / Elasticsearch / REST API / GraphQL, each skipped when its feature is off) and email an alert when one is down; a cooldown limits a persistent outage to one email</td></tr>
     <tr><td><code>snapadmin.run_db_backups</code></td><td><strong>You schedule it</strong> (hourly due-check)</td><td>3-2-1 database dumps to each destination that is due</td></tr>
+    <tr><td><code>snapadmin.send_heartbeat</code></td><td><strong>You schedule it</strong> (every few minutes)</td><td>Ping a dead man's switch — see <a href="#heartbeat">Heartbeat</a>. <code>partial</code> with <code>reason="backup_stale"</code> when the ping is withheld</td></tr>
     <tr><td><code>snapadmin.run_export</code></td><td><strong>Event</strong> — enqueued when an async export job is created</td><td>Streams a large export in the background. No Beat entry; needs a running worker</td></tr>
     <tr><td><code>snapadmin.run_es_reindex</code></td><td><strong>Event</strong> — enqueued by <code>POST /api/es/reindex/</code> when <code>SNAPADMIN_REINDEX_API_ASYNC=True</code></td><td>Bulk-reindex a model into Elasticsearch. Needs a running worker; schedule it as well if you want periodic reindexing</td></tr>
   </table>
@@ -3075,6 +3157,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "snapadmin.run_db_backups",
         "schedule": crontab(minute=30),          # hourly due-check
         "description": "3-2-1 database backups (each destination when due)",
+    },
+    "snapadmin-heartbeat": {
+        "task": "snapadmin.send_heartbeat",
+        "schedule": 300.0,                       # every 5 minutes
+        "options": {"expires": 240},             # no burst after a recovery
     },
 }</code></pre>
   <p>The <code>run-db-backups</code> entry above must fire at least as often as your shortest
@@ -3733,6 +3820,42 @@ SNAPADMIN_ALERT_WEBHOOK_TIMEOUT = 5    # seconds per POST</code></pre>
 
   </details>
 
+  <h3 id="heartbeat">Heartbeat — a dead man's switch</h3>
+  <p>An alert sent from inside your project dies with the project. The heartbeat works the other way round:
+  <code>snapadmin.send_heartbeat</code> pings an external monitor, and the monitor raises the alarm when the
+  pings <em>stop</em>.</p>
+  <pre><code># settings.py
+SNAPADMIN_HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL")     # default None: off
+SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS = 26                 # default None
+
+CELERY_BEAT_SCHEDULE = {
+    "snapadmin-heartbeat": {
+        "task": "snapadmin.send_heartbeat",
+        "schedule": 300.0,
+        "options": {"expires": 240},
+    },
+}</code></pre>
+  <p>It POSTs exactly <code>{"source": "snapadmin", "status": "ok", "backups_enabled": bool,
+  "last_backup_age_seconds": int|null}</code>.</p>
+  <table>
+    <tr><th>Setting</th><th>Default</th><th>Description</th></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_URL</code></td><td><code>None</code></td><td><code>http(s)</code> URL of the monitor, a secret. Private addresses are allowed: it is your configuration</td></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_TIMEOUT</code></td><td><code>5.0</code></td><td>Seconds</td></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS</code></td><td><code>None</code></td><td>Withhold the ping when a backup is older or unknown. <strong>Set it</strong>: most monitors ignore the body, so only a missing ping reveals a dead backup. The age is that of the worst active destination (newest scheduled or ad-hoc run); a new destination withholds until its first success. Ignored while backups are off</td></tr>
+  </table>
+  <ul>
+    <li>Redirects are refused, and there is no retry: the next beat is the retry. A failed ping raises <code>AlertDeliveryError</code>.</li>
+    <li>There is no management command: run from cron it would report "alive" while Beat is dead.</li>
+    <li>The ping proves Beat, the broker and the queue this task runs on; other queues are not covered.</li>
+    <li><code>snapadmin.W043</code> (warning): a URL is set but no <code>CELERY_BEAT_SCHEDULE</code> entry runs the task; silence it if you use a database scheduler. <code>snapadmin.E029</code>: the URL is not <code>http(s)</code> with a host.</li>
+  </ul>
+
+  <h4 id="celery-probe">Celery worker health probe</h4>
+  <p><code>SNAPADMIN_HEALTH_CELERY_PROBE = True</code> (default <code>False</code>) adds a
+  <code>celery_workers</code> probe: it pings the workers (2 s timeout) and is healthy when at least one
+  answers. While off, the broker is never contacted. Use it from cron or <code>--health-check</code>: a
+  health alert run by Celery dies with the worker.</p>
+
   <!-- ── Structured Logging ────────────────────────────────────────────────── -->
   <h2 id="logging">🪵 Structured Logging</h2>
   <p>SnapAdmin provides a <code>structlog</code>-based logging setup with colourised output for development and JSON output for production.</p>
@@ -4006,6 +4129,10 @@ AuditLog.purge_expired(dry_run=True)  # count what *would* be deleted, delete no
   <code>manage.py snapadmin_subject_request</code> answers it by walking every registered model's own
   <code>subject_path</code> declaration, the same one <code>snapadmin.E011</code>/<code>E012</code>
   require every registered model to state explicitly (declared, not guessed).</p>
+  <p id="subject-erasure-mirror">If the Elasticsearch documents of a <code>DUAL</code> model cannot be deleted,
+  <code>delete</code> exits non-zero and prints the primary keys with the
+  <code>Model.delete_pks_from_es([...])</code> call to repeat. Run that call: a second run cannot find the rows,
+  and a reindex does not remove stale documents.</p>
 
   <h3>Declaring who a subject is</h3>
   <pre><code>class Customer(SnapModel):
@@ -4471,6 +4598,69 @@ class Invoice(SnapModel):
   <code>@snap_model</code> model may declare the same classmethod; without one it gets
   <code>use_all_tenants()</code>. The alternative is to move the model onto <code>tenant_scoped</code>.</p>
 
+  <h3 id="tenant-database-policy">Backing the filter with a database policy</h3>
+  <p>Tenant scoping is <em>logical</em> separation: a query that does not go through the scoped manager (raw SQL,
+  a hand-written manager) sees every row. A database row-level-security policy is enforced by the server for
+  every query. <code>SNAPADMIN_TENANT_BIND_HOOK</code> (default <code>None</code>) tells the database which
+  tenant is bound. It is a second layer; the ORM scoping stays unchanged.</p>
+  <pre><code># settings.py
+SNAPADMIN_TENANT_BIND_HOOK = "myproject.tenancy.bind_to_database"
+
+# myproject/tenancy.py
+from snapadmin.tenancy import ALL_TENANTS
+
+def bind_to_database(tenant, connection):
+    if connection.vendor != "postgresql":
+        return
+    everything = tenant is ALL_TENANTS
+    value = "" if tenant is None or everything else str(tenant)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('app.tenant', %s, false), set_config('app.all_tenants', %s, false)",
+            [value, "on" if everything else "off"],
+        )</code></pre>
+  <p>The policy, once per tenant-scoped table (here <code>shop_order</code> with a text
+  <code>tenant_id</code>; use your table, column and type):</p>
+  <pre><code>ALTER TABLE shop_order ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shop_order FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON shop_order
+    USING (
+        tenant_id = NULLIF((SELECT current_setting('app.tenant', true)), '')
+        OR (SELECT current_setting('app.all_tenants', true)) = 'on'
+    )
+    WITH CHECK (
+        tenant_id = NULLIF((SELECT current_setting('app.tenant', true)), '')
+        OR (SELECT current_setting('app.all_tenants', true)) = 'on'
+    );</code></pre>
+  <p><strong>Who the policy applies to.</strong> Without <code>FORCE</code> the table owner is not restricted,
+  and a superuser or a role with <code>BYPASSRLS</code> never is. Run the application as an ordinary role.
+  <code>ALL_TENANTS</code> (retention purge, reindex, subject request, <code>use_all_tenants()</code>) has to be
+  mapped to an explicit value, and an unset or empty tenant has to match nothing, as above. Run migrations
+  that read or write rows as a role that bypasses the policy.</p>
+  <p><strong>When the hook runs.</strong> Not at bind time: before the next query on each connection, when the
+  bound value differs from what that connection was told. It receives the bound value,
+  <code>ALL_TENANTS</code>, or <code>None</code> (nothing bound). It is called again after a new connection,
+  after a commit or rollback (savepoints included) of the transaction it ran in, and on entering a
+  transaction. With autocommit off it runs before every query. If it raises, the query is not sent and the
+  exception propagates. <code>snapadmin.E029</code> reports a hook that cannot be imported or called, is
+  <code>async</code>, or does not take <code>(tenant, connection)</code>.</p>
+  <p><strong>Limits.</strong></p>
+  <ul>
+    <li><code>callproc</code>, raw driver cursors and <code>COPY</code> do not call the hook.</li>
+    <li><code>pg_dump</code> backups use their own connection and need a role with <code>BYPASSRLS</code>.</li>
+    <li>The example sets a session value, for direct or session-pooled connections. With PgBouncer
+    <em>transaction</em> pooling a session value leaks between clients: pass <code>true</code> as the third
+    argument of <code>set_config</code> and enable <code>ATOMIC_REQUESTS</code>. Queries outside a transaction
+    then see no tenant rows, including the streaming <code>export/</code> and <code>fetch-by/</code> responses;
+    use the async export there.</li>
+    <li>Server-side cursors fetch later rows without a new query: do not switch tenant while iterating.</li>
+    <li>Django's <code>captureOnCommitCallbacks</code> sees one extra, empty callback; each tenant change or
+    new transaction costs one extra query.</li>
+    <li>A model that is not <code>tenant_scoped</code> but has its own strict manager must include
+    <code>use_all_tenants()</code> in its <code>snap_background_context</code>, or the hook never sees
+    <code>ALL_TENANTS</code> for its background jobs.</li>
+  </ul>
+
   <h3 id="tenancy-operator-create">Creating rows as an operator bound to every tenant</h3>
   <p>A resolver may return <code>snapadmin.tenancy.ALL_TENANTS</code> for an operator who works across
   tenants — every tenant's rows become readable. Creating a row then needs the tenant it belongs to:
@@ -4559,7 +4749,7 @@ SNAPADMIN_ANALYTICS_DB_ALIAS = "read_replica"</code></pre>
   email — so on a model with any masked field it reads <code>Customer #12</code> instead, in the
   audit changelist, its search, the change form, the timeline and the export, for anyone who may
   not see every masked field of that model raw. Django's own history message stores a masked
-  field's values masked, for inline rows too (lines written before 0.1.0b12 for inline rows stay raw). A JSON field is masked value by value and keeps its keys; a rule's
+  field's values masked, for inline rows too (lines written before 0.1.0b12 for inline rows stay raw until <a href="#redact-history">cleaned</a>). A JSON field is masked value by value and keeps its keys; a rule's
   constant <code>replacement</code> replaces each value, not the object.</p>
   <pre><code># settings.py
 SNAPADMIN_MASKED_FIELDS = {
@@ -4607,13 +4797,24 @@ def can_view_pii(user):
   <code>AbstractUser</code> is the usual case — needs it as the first base of its
   <code>ModelAdmin</code>; without it the admin shows those fields unmasked, which
   <code>snapadmin.W025</code> reports at <code>manage.py check</code> (every <code>AdminSite</code>
-  is checked, not only the default one). A masked column keeps the field's own
+  is checked, not only the default one). <code>W025</code> also covers models with
+  <code>api_field_permissions</code> guards. A masked column keeps the field's own
   <code>verbose_name</code>, translation included.</p>
   <pre><code>from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from snapadmin.models import PIIMaskingAdminMixin
 
 class UserAdmin(PIIMaskingAdminMixin, BaseUserAdmin):
     ...</code></pre>
+
+  <p id="masking-inlines"><strong>Hand-written inlines.</strong> An inline of a model with masked or
+  read-guarded fields needs <code>SnapGuardedInlineMixin</code> as its first base, or derive from
+  <code>SnapTabularInline</code> / <code>SnapStackedInline</code>; <code>snapadmin.W045</code> reports the
+  rest. Inlines returned only by a dynamic <code>get_inlines()</code> are not seen by the check.</p>
+  <pre><code>from django.contrib import admin
+from snapadmin.admin import SnapGuardedInlineMixin
+
+class PatientInline(SnapGuardedInlineMixin, admin.TabularInline):
+    model = Patient</code></pre>
 
   <h4 id="masking-rules">Per-field rules — <code>SNAPADMIN_MASKING_RULES</code></h4>
   <p>The setting above says <em>which</em> fields are sensitive; this one says <em>how</em> each is
@@ -4697,6 +4898,11 @@ SNAPADMIN_MASKING_RULES = {
   field out of the list, form, search, filters, lookups, ordering, history and audit diffs; a field
   that is readable but not writable is read-only; adding is refused when such a field is required and
   has no default.</p>
+  <p>Code is not inspected for what it prints: set <code>admin_order_field</code> (or <code>ordering=</code> in
+  <code>@admin.display</code>) to the source field so the guard applies to a display method, and keep personal
+  data out of <code>__str__</code>. <code>snapadmin_audit_export</code> has no viewer, so it redacts
+  read-guarded fields unless <code>--reveal-pii</code>; rows of a model that is no longer installed are only
+  masked as the settings say.</p>
   <pre><code>@admin.register(Employee)
 class EmployeeAdmin(PIIMaskingAdminMixin, ModelAdmin):
     list_display = ("name", "salary")  # "salary" only for holders of hr.view_salary</code></pre>
@@ -4798,6 +5004,29 @@ python manage.py snapadmin_audit_export --since 2026-01-01 --action delete
 python manage.py snapadmin_audit_export --purge   # also prune rows past retention</code></pre>
   <p style="font-size: 13px; color: var(--muted);">For defence against direct database tampering, layer
   a DB trigger / append-only role on top — the ORM guard protects the admin and application paths.</p>
+
+  <p>Without <code>--reveal-pii</code> the export masks PII and redacts fields with a read guard on both sides
+  (<code>&lt;encrypted&gt;</code>); such objects are labelled <code>&lt;Model&gt; #&lt;pk&gt;</code>.</p>
+
+  <h4 id="redact-history">Cleaning old admin history</h4>
+  <p>Old <code>django_admin_log</code> rows can hold values that are hidden today.
+  <code>snapadmin_redact_history</code> removes them for models with masked, encrypted or read-guarded fields.
+  Without <code>--confirm</code> it only counts.</p>
+  <pre><code>python manage.py snapadmin_redact_history                                  # dry run
+python manage.py snapadmin_redact_history --before 2026-12-01 --confirm</code></pre>
+  <table>
+    <tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+    <tr><td><code>--app</code>, <code>--model</code></td><td>all</td><td>Limit the rows</td></tr>
+    <tr><td><code>--before YYYY-MM-DD</code></td><td>—</td><td>Only older rows (exclusive); required with <code>--confirm</code></td></tr>
+    <tr><td><code>--batch-size</code></td><td><code>500</code></td><td>Rows per transaction</td></tr>
+    <tr><td><code>--object-repr</code></td><td>off</td><td>Also replace object labels, including those in Django's JSON messages</td></tr>
+    <tr><td><code>--confirm</code></td><td>off</td><td>Write</td></tr>
+  </table>
+  <p>A message is kept only if every line is <code>Label: 'old' -&gt; 'new'</code> of a visible field (in any
+  <code>LANGUAGES</code> label); otherwise the whole message becomes
+  <code>[redacted by snapadmin_redact_history]</code>, multi-line values of visible fields included, and so do
+  lines with renamed or unknown labels. Django's own JSON messages hold field names, not values, and stay.
+  <strong>Irreversible:</strong> back up first; older backups still hold the values.</p>
 
   <h4 id="audit-timeline">Reading the trail — diffs and the per-object timeline</h4>
   <p>The diff is stored as <code>{"field": {"old": …, "new": …}}</code> and rendered in the admin as a
@@ -5407,6 +5636,14 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>SNAPADMIN_CONNECTIVITY_ENABLED</code></td><td><code>False</code></td><td>Load the admin-wide health-poll/save-guard/sidebar-badge layer (<code>snapadmin/js/connectivity.js</code>) — only takes effect when at least one registered model also has <code>offline_mode = True</code> (see <a href="#offline">Offline Mode</a>)</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CACHE_ALIAS</code></td><td><code>"default"</code></td><td>Which <code>CACHES</code> entry <code>snapadmin.limits.reserve()</code> stores its window/concurrency/cooldown counters in — point it at a shared backend before relying on quotas across more than one worker process (see <a href="#quotas">Quotas &amp; Rate Limits</a>)</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CLOCK</code></td><td><code>time.time</code></td><td>Callable or dotted path returning epoch seconds, used by <code>snapadmin.limits</code> for its windows, so tests can move time: <code>SNAPADMIN_LIMITS_CLOCK = "myapp.testing.clock"</code>. A value that cannot be called fails <code>manage.py check</code> (<code>snapadmin.E029</code>)</td></tr>
+    <tr><td><code>SNAPADMIN_TENANT_BIND_HOOK</code></td><td><code>None</code></td><td>Callable or dotted path <code>hook(tenant, connection)</code> for row-level security (<a href="#tenant-database-policy">details</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_URL</code></td><td><code>None</code></td><td>Dead man's switch URL (<a href="#heartbeat">details</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_TIMEOUT</code></td><td><code>5.0</code></td><td>Seconds</td></tr>
+    <tr><td><code>SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS</code></td><td><code>None</code></td><td>Withhold the ping when backups are older; example <code>26</code></td></tr>
+    <tr><td><code>SNAPADMIN_HEALTH_CELERY_PROBE</code></td><td><code>False</code></td><td>Probe for an answering Celery worker (<a href="#celery-probe">details</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_LOGIN_GUARD_ADMIN</code></td><td><code>False</code></td><td>Limit failed admin logins (<a href="#login-guard">details</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_LOGIN_LIMITS</code></td><td><code>{"account_ip": {300: 5}, "account": {3600: 50}, "ip": {300: 30}}</code></td><td>Failures per period and counter; example <code>{"ip": None}</code></td></tr>
+    <tr><td><code>SNAPADMIN_CLIENT_IP_RESOLVER</code></td><td><code>None</code></td><td>Client address behind a proxy; example <code>"myproject.net.client_ip"</code></td></tr>
     <tr><td><code>SNAPADMIN_STARTUP_REPORT</code></td><td><code>"auto"</code></td><td>Print what SnapAdmin has switched on when the development server starts — <code>"auto"</code> (under <code>DEBUG</code>, dev server only), <code>True</code> (every process but machine-read commands), <code>False</code> (never); see <a href="#startup-report">Startup report</a></td></tr>
     <tr><td><code>SNAPADMIN_STARTUP_REPORT_PROBES</code></td><td><code>False</code></td><td>Add the health probes to the startup report (a connection each, at boot)</td></tr>
   </table>
@@ -6779,7 +7016,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W042</code>, <code>snapadmin.E001</code>–<code>E032</code> and
+    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E034</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

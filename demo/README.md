@@ -214,6 +214,19 @@ allowlists, API pagination and throttling, and the validated async export. Treat
 `demo/` as a reference for how to wire those into a real project, not just a
 feature tour.
 
+`LegacyStockLevel` is a plain model mirrored to Elasticsearch (`DUAL`) through `EsMirrorMixin`; its
+read-guarded `reorder_cost` is not indexed. Old admin history can be checked for hidden values with
+`python demo/manage.py snapadmin_redact_history` (dry run).
+
+**Failed-login limits:** the landing page uses `GuardedAuthenticationForm`; set
+`SNAPADMIN_LOGIN_GUARD_ADMIN=True` to guard the admin login too.
+
+**Heartbeat:** set `SNAPADMIN_HEARTBEAT_URL` and run Celery Beat; `snapadmin.send_heartbeat` is
+already scheduled.
+
+**Database tenant policy (PostgreSQL only):** `demo/core/tenancy.py::bind_demo_tenant_to_database` shows
+`SNAPADMIN_TENANT_BIND_HOOK`; uncomment it in the settings and add the policies from the documentation.
+
 Every claim in this section is checkable rather than aspirational — run
 `python manage.py snapadmin_info --section features` and read the ✓/✗ list.
 

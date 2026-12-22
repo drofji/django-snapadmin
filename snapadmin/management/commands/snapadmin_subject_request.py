@@ -71,6 +71,8 @@ from typing import Any, cast
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
 
+from snapadmin.registry import is_es_mirrored
+
 
 def _identifier_fingerprint(value: str) -> str:
     """A short, stable, non-reversible stand-in for the raw identifier.
@@ -162,6 +164,7 @@ class Command(BaseCommand):
         )
 
         failed: list[str] = []
+        stale: list[str] = []
         matches = self._collect_matches(identifier, failed)
         if not matches and not failed:
             self.stdout.write("No rows matched this identifier in any subject-scoped model.")
@@ -193,15 +196,27 @@ class Command(BaseCommand):
                     operator=operator,
                     confirm=options["confirm"],
                     unreadable=failed,
+                    stale=stale,
                 )
 
+        errors = []
         if failed:
-            raise CommandError(
+            errors.append(
                 "This request is incomplete: Elasticsearch could not answer for "
                 + ", ".join(sorted(set(failed)))
                 + ". The subject's data may still be there — run it again once "
                 "Elasticsearch is reachable."
             )
+        if stale:
+            errors.append(
+                "This request is incomplete: the rows of "
+                + ", ".join(sorted(stale))
+                + " were deleted from the database, but their Elasticsearch documents "
+                "were not. Another run cannot find those rows — once Elasticsearch is "
+                "reachable, run the delete_pks_from_es() calls printed above."
+            )
+        if errors:
+            raise CommandError(" ".join(errors))
 
     # ------------------------------------------------------------------
 
@@ -399,11 +414,16 @@ class Command(BaseCommand):
         operator,
         confirm: bool,
         unreadable: Sequence[str] = (),
+        stale: list[str] | None = None,
     ) -> list[str]:
         from django.db import router
         from django.db.models.deletion import Collector, ProtectedError
 
-        from snapadmin.models import EsQuerySet, EsStorageMode, SnapEsUnavailable
+        from snapadmin.models import (
+            EsQuerySet,
+            EsStorageMode,
+            SnapEsUnavailable,
+        )
 
         db_matches = {}
         es_matches = {}
@@ -455,8 +475,9 @@ class Command(BaseCommand):
             self.stdout.write("\nDry run complete — no data was deleted. Pass --confirm to delete.")
             return []
 
+        stale = [] if stale is None else stale
         if collector is not None:
-            collector.delete()
+            stale += self._delete_collected(collector)
         deleted_files, failed_files = _delete_stored_files(stored_files)
         self.stdout.write(f"  DELETED files: {deleted_files}")
         if failed_files:
@@ -484,7 +505,7 @@ class Command(BaseCommand):
             identifier,
             report,
             files_deleted=deleted_files,
-            failed=sorted({*unreadable, *failed}),
+            failed=sorted({*unreadable, *failed, *stale}),
         )
         self.stdout.write(
             self.style.SUCCESS(
@@ -492,6 +513,32 @@ class Command(BaseCommand):
             )
         )
         return failed
+
+    def _delete_collected(self, collector) -> list[str]:
+        """Delete the collected rows and their Elasticsearch documents; the labels
+        of the models whose documents could not be deleted."""
+        from snapadmin.models import suppress_es_delete_receiver
+
+        # Keys first: Django clears them on the instances as it deletes.
+        mirrored = _mirrored_keys(collector)
+        # One bulk call per model below, which reports whether it worked; the
+        # per-row receiver only logs a failure.
+        with suppress_es_delete_receiver():
+            collector.delete()
+        stale = []
+        for model, pks in mirrored.items():
+            if model.delete_pks_from_es(pks):
+                continue
+            label = model._meta.label
+            keys = [pk if isinstance(pk, int) else str(pk) for pk in pks]
+            self.stdout.write(
+                self.style.ERROR(
+                    f"  FAILED {label}: the Elasticsearch documents were not deleted. "
+                    f"Repeat with: {model.__name__}.delete_pks_from_es({keys})"
+                )
+            )
+            stale.append(label)
+        return stale
 
     def _record_deletion_audit(
         self,
@@ -522,6 +569,22 @@ class Command(BaseCommand):
                 **({"models_failed": {"old": None, "new": failed}} if failed else {}),
             },
         )
+
+
+def _mirrored_keys(collector) -> dict:
+    """``{model: [pk, ...]}`` for every row ``collector`` will delete that has an
+    Elasticsearch document, cascaded and fast-deleted rows included."""
+    found: dict = {}
+    for model, rows in collector.data.items():
+        if is_es_mirrored(model) and model._es_mirrors():
+            found[model] = [row.pk for row in rows]
+    for queryset in collector.fast_deletes:
+        model = queryset.model
+        if is_es_mirrored(model) and model._es_mirrors():
+            pks = list(queryset.values_list("pk", flat=True))
+            if pks:
+                found[model] = found.get(model, []) + pks
+    return found
 
 
 def _stored_files_of(collector) -> list[tuple[type, object, str]]:

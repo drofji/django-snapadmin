@@ -410,6 +410,7 @@ class TestSnapadminInfoCommand:
         text = _run(verbose=True)
         assert "Version & Status" in text
 
+    @pytest.mark.django_db(databases="__all__")
     def test_health_check_passes_when_db_reachable(self):
         text = _run(health_check=True)
         assert "Health check passed" in text
@@ -427,6 +428,7 @@ class TestSnapadminInfoCommand:
             _run(health_check=True)
         assert "probe_boom" in str(exc.value)
 
+    @pytest.mark.django_db(databases="__all__")
     def test_a_crashing_section_does_not_fail_the_health_check(self, temp_collector):
         """Only probes speak for health; an informational section that crashes must not."""
         temp_collector("boom", raises=RuntimeError("informational only"))
@@ -444,6 +446,7 @@ class TestSnapadminInfoCommand:
         assert payload["boom"]["collector_error"] == "RuntimeError: informational only"
         assert "version" in payload
 
+    @pytest.mark.django_db(databases="__all__")
     def test_health_check_json_omits_success_line(self, temp_collector):
         temp_collector("ok_probe", health_probe=True, ok=True)
         text = _run(health_check=True, as_json=True)

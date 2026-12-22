@@ -519,6 +519,10 @@ msgstr "Informations de base"
 msgid "Advanced Settings"
 msgstr "Paramètres avancés"
 
+#: core/settings.py
+msgid "Ping the external dead man's switch"
+msgstr "Signaler l'activité au dispositif d'homme mort externe"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

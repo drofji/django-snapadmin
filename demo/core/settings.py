@@ -595,6 +595,27 @@ SNAPADMIN_PURGE_EXTERNAL = env_bool('SNAPADMIN_PURGE_EXTERNAL', False)
 SNAPADMIN_TENANT_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant'
 SNAPADMIN_TENANT_USER_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant_for_user'
 # SNAPADMIN_TENANT_MODEL = "app_label.ModelName"  # default None: snapadmin.W040 off; the demo has no tenant model
+# Hand the bound tenant to PostgreSQL for row-level-security policies (default None).
+# SNAPADMIN_TENANT_BIND_HOOK = 'demo.core.tenancy.bind_demo_tenant_to_database'
+
+# Failed-login limits. The demo's landing page always uses GuardedAuthenticationForm;
+# the admin login is guarded only when switched on (default False).
+SNAPADMIN_LOGIN_GUARD_ADMIN = env_bool('SNAPADMIN_LOGIN_GUARD_ADMIN', False)
+# Failures per {period_seconds: count} and counter. Default None: the values below.
+# SNAPADMIN_LOGIN_LIMITS = {"account_ip": {300: 5}, "account": {3600: 50}, "ip": {300: 30}}
+# Behind a reverse proxy, name the client address the trusted proxy added (default
+# None: REMOTE_ADDR). See the documentation, #login-guard.
+# SNAPADMIN_CLIENT_IP_RESOLVER = 'myproject.net.client_ip'
+
+# Dead man's switch: ping an external monitor which alarms when the pings stop.
+# Empty URL = off. A maximum backup age (hours) withholds the ping when backups
+# are stale; empty = never withhold.
+SNAPADMIN_HEARTBEAT_URL = os.getenv('SNAPADMIN_HEARTBEAT_URL', '').strip() or None
+SNAPADMIN_HEARTBEAT_TIMEOUT = float(os.getenv('SNAPADMIN_HEARTBEAT_TIMEOUT') or '5')
+_heartbeat_max_age = os.getenv('SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS', '').strip()
+SNAPADMIN_HEARTBEAT_MAX_BACKUP_AGE_HOURS = float(_heartbeat_max_age) if _heartbeat_max_age else None
+# Fail --health-check when no Celery worker answers (default False).
+SNAPADMIN_HEALTH_CELERY_PROBE = env_bool('SNAPADMIN_HEALTH_CELERY_PROBE', False)
 
 # Large-dataset performance. Replace the changelist's expensive
 # COUNT(*) with PostgreSQL's fast planner estimate on unfiltered listings of
@@ -956,6 +977,12 @@ CELERY_TIMEZONE = TIME_ZONE
 from celery.schedules import crontab  # noqa: E402
 
 CELERY_BEAT_SCHEDULE = {
+    "heartbeat": {
+        "task": "snapadmin.send_heartbeat",  # does nothing without SNAPADMIN_HEARTBEAT_URL
+        "schedule": 300.0,
+        "options": {"expires": 240},
+        "description": _("Ping the external dead man's switch"),
+    },
     "reindex-products-to-es": {
         "task": "demo.tasks.reindex_products_to_elasticsearch",
         "schedule": crontab(hour=0, minute=0),  # daily midnight

@@ -54,16 +54,29 @@ else:
         return decorator
 
 
-class _GuardedInlineMixin(_HiddenFieldsAdminMixin):
+class SnapGuardedInlineMixin(_HiddenFieldsAdminMixin):
     """The same field guards on an inline; adding is refused when a required field
-    is one the viewer may not fill in."""
+    is one the viewer may not fill in.
+
+    For a hand-written inline of a model with masked fields or
+    ``api_field_permissions`` guards (``snapadmin.W045``)::
+
+        class PatientInline(SnapGuardedInlineMixin, admin.TabularInline):
+            model = Patient
+
+    :class:`SnapTabularInline` and :class:`SnapStackedInline` already include it.
+    """
 
     def has_add_permission(self, request, obj=None):
         allowed = super().has_add_permission(request, obj)
         return allowed and not self._snap_unfillable(request)
 
 
-class SnapTabularInline(_GuardedInlineMixin, TabularInline):
+#: The name before the mixin became public.
+_GuardedInlineMixin = SnapGuardedInlineMixin
+
+
+class SnapTabularInline(SnapGuardedInlineMixin, TabularInline):
     """
     Standard inline class for SnapAdmin. Fallback to Django admin if Unfold is missing.
     """
@@ -71,7 +84,7 @@ class SnapTabularInline(_GuardedInlineMixin, TabularInline):
     extra = 1
 
 
-class SnapStackedInline(_GuardedInlineMixin, StackedInline):
+class SnapStackedInline(SnapGuardedInlineMixin, StackedInline):
     """
     Standard stacked inline class for SnapAdmin. Fallback to Django admin if Unfold is missing.
     """

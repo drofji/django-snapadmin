@@ -518,6 +518,10 @@ msgstr "Основные сведения"
 msgid "Advanced Settings"
 msgstr "Дополнительные настройки"
 
+#: core/settings.py
+msgid "Ping the external dead man's switch"
+msgstr "Отправить сигнал внешнему «мёртвому выключателю»"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

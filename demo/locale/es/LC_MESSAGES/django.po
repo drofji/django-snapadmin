@@ -520,6 +520,10 @@ msgstr "Información básica"
 msgid "Advanced Settings"
 msgstr "Configuración avanzada"
 
+#: core/settings.py
+msgid "Ping the external dead man's switch"
+msgstr "Enviar un ping al interruptor de hombre muerto externo"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

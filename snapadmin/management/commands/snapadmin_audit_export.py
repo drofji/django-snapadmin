@@ -18,8 +18,12 @@ Usage::
 By default, ``changes`` entries for a field listed in ``SNAPADMIN_MASKED_FIELDS``
 are masked the same way the admin and REST API mask them — a SIEM/log-shipper
 pipeline is a wider blast radius than the database itself, so PII should not
-flow into it by default. Pass ``--reveal-pii`` to export the raw diff instead,
-for an operator who explicitly needs it for an investigation.
+flow into it by default. The export has no viewer to ask for a permission, so a
+field with an ``api_field_permissions`` read guard is redacted on both sides too,
+and a model with such a field gets the neutral ``object_repr``. A model that is no
+longer installed has no rules left to read and is only masked as the settings say.
+Pass ``--reveal-pii`` to export the raw diff instead, for an operator who
+explicitly needs it for an investigation.
 """
 
 import csv
@@ -81,8 +85,8 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reveal-pii",
             action="store_true",
-            help="Export raw (unmasked) changes for SNAPADMIN_MASKED_FIELDS "
-            "fields, instead of the default masked diff",
+            help="Export raw changes and object labels: no masking and no redaction of "
+            "fields with an api_field_permissions read guard",
         )
 
     def handle(self, *args, **options):
@@ -133,12 +137,22 @@ class Command(BaseCommand):
         changes = entry.changes
         object_repr = entry.object_repr
         if not reveal_pii:
-            from snapadmin.masking import mask_changes, mask_object_repr
+            from snapadmin.masking import (
+                _neutral_object_repr,
+                _redact_read_guarded,
+                mask_changes,
+                mask_object_repr,
+            )
 
             changes = mask_changes(entry.app_label, entry.model, changes)
-            object_repr = mask_object_repr(
-                entry.app_label, entry.model, entry.object_id, object_repr
-            )
+            # After masking, so no masking rule rewrites the redaction marker.
+            changes, guarded = _redact_read_guarded(entry.app_label, entry.model, changes)
+            if guarded:
+                object_repr = _neutral_object_repr(entry.app_label, entry.model, entry.object_id)
+            else:
+                object_repr = mask_object_repr(
+                    entry.app_label, entry.model, entry.object_id, object_repr
+                )
         return {
             "id": entry.id,
             "timestamp": entry.timestamp.isoformat(),

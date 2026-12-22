@@ -188,7 +188,9 @@ class TestGetAdminMedia:
         snap_media = forms.Media(js=js, css={"all": css})
         stock_media = admin.ModelAdmin(Product, admin.site).media
         merged = snap_media + stock_media
-        jquery_entries = [f for f in merged._js if "vendor/jquery/jquery" in f]
+        jquery_entries = [
+            f for f in merged._js if "vendor/jquery/jquery" in str(getattr(f, "_path", f))
+        ]
         assert jquery_entries == ["admin/js/vendor/jquery/jquery.min.js"]
 
 

@@ -331,11 +331,54 @@ REGISTRY: tuple[SecurityFix, ...] = (
         "Inline rows' admin history stored masked values raw",
         ("tests/test_inline_history_masking.py",),
     ),
+    SecurityFix(
+        "A subject erasure fails when the Elasticsearch mirror cannot be cleared",
+        (
+            "tests/test_es_mirror_mixin.py::TestSubjectErasureReportsTheMirror::test_a_failed_clear_fails_the_request_and_names_the_keys",
+        ),
+    ),
+    SecurityFix(
+        "The audit export no longer emits read-guarded values",
+        (
+            "tests/test_audit_export_field_permissions.py::TestReadGuardedExport::test_json_redacts_both_sides_and_the_label",
+            "tests/test_audit_export_field_permissions.py::TestReadGuardedExport::test_csv",
+        ),
+    ),
+    SecurityFix(
+        "Old admin history can be cleaned of hidden values",
+        (
+            "tests/test_redact_history.py::TestMessages::test_a_hidden_field_redacts_the_whole_message",
+            "tests/test_redact_history.py::TestMessages::test_a_multiline_value_imitating_a_safe_line",
+        ),
+    ),
+    SecurityFix(
+        "Webhook URLs, which are secrets, could reach the log",
+        (
+            "tests/test_heartbeat.py::test_alert_error_detail_hides_third_party_text",
+            "tests/test_heartbeat.py::test_mask_webhook_url_survives_a_bad_port",
+            "tests/test_heartbeat.py::test_broker_errors_are_reduced_to_their_type",
+        ),
+    ),
+    SecurityFix(
+        "``snapadmin_info`` and the startup report could print a broker password",
+        (
+            "tests/test_diagnostics_runtime.py::TestMaskUrl::test_an_unescaped_password_is_never_shown",
+        ),
+    ),
+    SecurityFix(
+        "Failed logins can be limited",
+        (
+            "tests/test_login_guard.py::TestClientAddress::test_forwarded_header_is_ignored",
+            "tests/test_login_guard.py::TestThreads::test_parallel_guesses_never_exceed_the_limit",
+            "tests/test_login_guard.py::TestIdentity::test_no_raw_identifier_or_address_in_keys_or_logs",
+            "tests/test_login_checks.py::TestHeartbeatUrl::test_rejected_without_printing_it",
+        ),
+    ),
 )
 
 #: The registry only grows: a fix leaves it only if the code it guarded is gone,
 #: and then this number goes down in the same change, with the reason.
-REGISTRY_FLOOR = 43
+REGISTRY_FLOOR = 52
 
 
 def node_ids() -> frozenset[str]:

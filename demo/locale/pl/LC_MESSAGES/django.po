@@ -521,6 +521,10 @@ msgstr "Podstawowe informacje"
 msgid "Advanced Settings"
 msgstr "Ustawienia zaawansowane"
 
+#: core/settings.py
+msgid "Ping the external dead man's switch"
+msgstr "Wyślij ping do zewnętrznego czuwaka"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

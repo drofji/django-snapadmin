@@ -146,8 +146,12 @@ def mask_webhook_url(url: str) -> str:
     if not parts.scheme or not parts.hostname:
         return "…"
     host = parts.hostname
-    if parts.port:
-        host = f"{host}:{parts.port}"
+    try:
+        port = parts.port
+    except ValueError:  # its message quotes the text after ":", maybe a password
+        return "…"
+    if port:
+        host = f"{host}:{port}"
     suffix = "/…" if parts.path.strip("/") or parts.query else ""
     return f"{parts.scheme}://{host}{suffix}"
 
@@ -577,14 +581,18 @@ def dispatch(alert: Alert, channels: Sequence[AlertChannel]) -> DeliveryResult:
 def _error_detail(exc: Exception) -> str:
     """A log-safe description of a delivery failure.
 
-    ``HTTPError.__str__`` includes the request URL, which for a webhook is the
-    credential — so HTTP failures are reduced to their status code.
+    For a webhook the URL is the credential, and third-party exception text
+    quotes it (``HTTPError``, ``http.client.InvalidURL``, ``ValueError`` …).
+    So HTTP failures are reduced to their status code and anything unknown to
+    its type name; only our own ``AlertDeliveryError`` text is kept.
     """
     if isinstance(exc, urllib_error.HTTPError):
         return f"HTTP {exc.code}"
     if isinstance(exc, urllib_error.URLError):
         return f"{type(exc).__name__}: {exc.reason}"
-    return f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, AlertDeliveryError):
+        return f"{type(exc).__name__}: {exc}"
+    return type(exc).__name__
 
 
 # ─────────────────────────────────────────────────────────────────────────────

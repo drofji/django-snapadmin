@@ -234,7 +234,7 @@ class TestBulkReindex:
         with patch.object(Product, "get_es_client", return_value=MagicMock()), \
                 patch.object(Product, "_ensure_es_index_and_mapping"), \
                 patch("elasticsearch.helpers.bulk", side_effect=Exception("down")), \
-                patch("snapadmin.models.logger") as log:
+                patch("snapadmin.es.mirror.logger") as log:
             result = Product.es_reindex_all()
         assert result["indexed"] == 0
         assert log.warning.call_args.args[0] == "es_bulk_reindex_failed"

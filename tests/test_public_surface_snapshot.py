@@ -94,6 +94,7 @@ SNAPSHOT: dict[str, list[str]] = {
     "snapadmin.admin": [
         "APITokenAdmin",
         "ErrorEventAdmin",
+        "SnapGuardedInlineMixin",
         "SnapStackedInline",
         "SnapTabularInline",
         "SnapadminAuditLogAdmin",
@@ -185,6 +186,11 @@ SNAPSHOT: dict[str, list[str]] = {
     ],
     "snapadmin.checks": [
         "check_admin_sections_removed",
+        "check_es_mirror_models",
+        "check_heartbeat_scheduled",
+        "check_inlines_use_field_guards",
+        "check_login_guard_installed",
+        "check_login_guard_proxy",
         "check_plain_model_retention",
         "check_plain_model_admin_keywords",
         "check_startup_report_setting",
@@ -365,10 +371,16 @@ SNAPSHOT: dict[str, list[str]] = {
         "is_compatible_with",
         "scan_curated",
     ],
+    "snapadmin.heartbeat": [
+        "last_backup_age_seconds",
+        "send_heartbeat",
+    ],
     "snapadmin.limits": [
+        "LoginAttempt",
         "Reservation",
         "cooldown",
         "in_cooldown",
+        "login_guard",
         "reserve",
     ],
     "snapadmin.logging_config": [
@@ -381,6 +393,11 @@ SNAPSHOT: dict[str, list[str]] = {
         "forward",
         "info_main",
         "license_check_main",
+    ],
+    "snapadmin.login": [
+        "GuardedAuthenticationForm",
+        "LoginGuardMixin",
+        "install_admin_login_guard",
     ],
     "snapadmin.masking": [
         "PermissionUser",
@@ -418,7 +435,6 @@ SNAPSHOT: dict[str, list[str]] = {
         "run_reindex",
         "snap_model",
         "snap_property",
-        "suppress_es_delete_receiver",
         "validate_allowed_models",
         "validate_allowed_scopes",
     ],
@@ -446,6 +462,7 @@ SNAPSHOT: dict[str, list[str]] = {
     ],
     "snapadmin.registry": [
         "get_model_meta",
+        "is_es_mirrored",
         "is_registered",
         "is_snap_model",
         "meta_for",
@@ -518,6 +535,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "run_export",
         "send_error_digest",
         "send_health_alert",
+        "send_heartbeat",
     ],
     "snapadmin.tenancy": [
         "SnapTenantMiddleware",

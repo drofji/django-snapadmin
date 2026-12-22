@@ -403,6 +403,57 @@ def _unreadable_fields(user: UserLike, model_class) -> set[str]:
     }
 
 
+def _with_attnames(model_class, names) -> set[str]:
+    """``names`` plus, for each model field among them, its name and column name."""
+    from django.core.exceptions import FieldDoesNotExist
+
+    result = set(names)
+    for name in names:
+        try:
+            field = model_class._meta.get_field(name)
+        except FieldDoesNotExist:
+            continue
+        result |= {field.name, getattr(field, "attname", None) or field.name}
+    return result
+
+
+def _read_guarded_fields(model_class) -> set[str]:
+    """Every name under which a field with a read guard can appear, whoever asks."""
+    rules = _field_rules(model_class)
+    if not isinstance(rules, dict):
+        return set()
+    return _with_attnames(
+        model_class,
+        [name for name, rule in rules.items() if isinstance(rule, dict) and rule.get("read")],
+    )
+
+
+def _redact_read_guarded(
+    app_label: str, model_name: str, changes: dict | None
+) -> tuple[dict | None, bool]:
+    """An audit diff for a reader nobody can be asked about, and whether the model
+    has a read guard (its ``object_repr`` may then quote the guarded value).
+
+    A model that is no longer installed has no rules to read: unchanged.
+    """
+    from django.apps import apps
+
+    from snapadmin.audit import REDACTED
+
+    try:
+        model = apps.get_model(app_label, model_name)
+    except (LookupError, ValueError):
+        return changes, False
+    guarded = _read_guarded_fields(model)
+    if not guarded or not changes:
+        return changes, bool(guarded)
+    redacted = {
+        name: {"old": REDACTED, "new": REDACTED} if name in guarded else diff
+        for name, diff in changes.items()
+    }
+    return redacted, True
+
+
 def _unreadable_path(user: UserLike, model_class, path: str) -> bool:
     """Whether ``path`` (a column or lookup, possibly across relations) reaches a
     field ``user`` may not read. A name that is no model field is not guarded."""
@@ -783,6 +834,11 @@ def mask_object_repr(
     """
     if not object_repr_hidden(app_label, model_name, user):
         return object_repr
+    return _neutral_object_repr(app_label, model_name, object_id)
+
+
+def _neutral_object_repr(app_label: str, model_name: str, object_id: str) -> str:
+    """``"<Model> #<pk>"``: which row, saying nothing about it."""
     from django.apps import apps
     from django.core.exceptions import AppRegistryNotReady
     from django.utils.text import capfirst

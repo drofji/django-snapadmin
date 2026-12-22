@@ -26,7 +26,7 @@ counts as a promise and what does not.
 **The public API is:**
 
 - **Import paths** — everything importable from `snapadmin.*` without a leading underscore, and the
-  blessed top-level re-exports (`from snapadmin import SnapModel, SnapCharField, …`).
+  blessed top-level re-exports (`from snapadmin import SnapModel, SnapCharField, …`), `EsMirrorMixin` included.
 - **`SnapModel` class attributes and `Snap*Field` keyword arguments**, and their defaults.
 - **The generated-admin extension surface** — `register_admin()`, `admin_overrides` (a project's own
   callable here always wins over anything the generator produces), `admin_mixins` (placed before the
@@ -276,7 +276,26 @@ Key protections:
   identity provider (e.g. `https://login.microsoftonline.com/...`) is the normal, expected case.
   `manage.py check` warns (`snapadmin.W005`) on a misconfigured provider before it ships.
 
+### Failed-login limits (opt-in)
+- `snapadmin.login.GuardedAuthenticationForm` / `LoginGuardMixin` and `limits.login_guard()` count failed
+  logins per account and address, per account and per address, before the password check;
+  `SNAPADMIN_LOGIN_GUARD_ADMIN = True` guards the default admin site. **Off by default.** Known and unknown
+  accounts behave alike, only keyed hashes reach the cache, and `X-Forwarded-For` is never read unless your
+  `SNAPADMIN_CLIENT_IP_RESOLVER` does. A cache error fails the login; an evicted counter fails open; use a
+  shared cache with several processes.
+- **Not covered:** `authenticate()` called directly, DRF `BasicAuthentication`, other login views and SSO.
+  An attacker rotating addresses can use up the account limit and lock that account for up to an hour
+  (`"account": None` in `SNAPADMIN_LOGIN_LIMITS` prefers availability). Users behind one NAT share 30
+  failures per 5 minutes.
+
+### Subject erasure and the Elasticsearch mirror
+- If the documents of a `DUAL` model cannot be deleted, `snapadmin_subject_request delete` fails and prints
+  the call to repeat. A reindex does not remove stale documents.
+
 ### Information disclosure
+- **Heartbeat and alert webhook URLs are secrets:** masked in logs and kept out of exception text and task
+  results. The heartbeat refuses redirects. Private addresses are allowed, because the URL is operator
+  configuration.
 - The **system dashboard is staff-gated by default** (it surfaces hostname, processor, OS, database
   name, service health and `ALLOWED_HOSTS`). Anonymous callers are redirected to login and non-staff
   get `403`. Opt into a public status page only deliberately with `SNAPADMIN_DASHBOARD_PUBLIC = True`.
@@ -335,8 +354,11 @@ Key protections:
   `PIIMaskingAdminMixin` leave an unreadable field out of the list, form, search, filters, lookups,
   ordering, history and audit diffs, and show a read-only-for-you field read-only. Not covered: what
   the project's own code prints (`__str__`, computed columns and display methods not tied to the field
-  by `admin_order_field`), a hand-written admin or inline without the mixin, and the
-  `snapadmin_audit_export` command, which has no viewer.
+  by `admin_order_field`), a hand-written admin or inline without the mixin (`W025` / `W045`; inlines
+  returned only by a dynamic `get_inlines()` are not seen), `--reveal-pii` exports, audit-export rows of
+  models that are no longer installed, and old backups. `snapadmin_audit_export` has no viewer, so it
+  redacts read-guarded fields unless `--reveal-pii`. Admin history lines of read-guarded fields are stored
+  raw and redacted when shown; `snapadmin_redact_history` removes them.
 
 ### Data protection & auditability
 - **PII masking** — `SNAPADMIN_MASKED_FIELDS` masks configured fields in the admin, the REST API and
@@ -344,8 +366,7 @@ Key protections:
   for those users. A masked field is masked identically whether it is read over REST or GraphQL, and
   the same masking now covers every other output path a masked field could otherwise leak through: the
   admin's search, autocomplete, list filters, `?field=value` lookups and date drill-down (generated
-  and built-in admins; a hand-written `ModelAdmin` using `PIIMaskingAdminMixin` masks its columns but
-  is not covered by this), the async export (`POST /api/exports/`, masked unless the requesting user holds PII access; a masked
+  and built-in admins, and a hand-written `ModelAdmin` using `PIIMaskingAdminMixin`), the async export (`POST /api/exports/`, masked unless the requesting user holds PII access; a masked
   field is also rejected as an export `filters` key, since a match/no-match on `job.total_rows` is
   itself an oracle), the audit trail's `changes` diff (masked in the admin display and in
   `snapadmin_audit_export` unless `--reveal-pii` is passed), each audit row's object label
@@ -353,7 +374,7 @@ Key protections:
   field it is replaced by `"<Model> #<pk>"` in the audit changelist, change form, search, timeline
   and export for anyone who may not read *every* masked field of that model raw, and is not
   searchable for them), Django's own admin history message (a masked field's before/after values
-  are stored masked there, since that text is shown to anyone who may view the object) — inline rows included; inline lines written before 0.1.0b12 stay raw, and the auto-generated REST
+  are stored masked there, since that text is shown to anyone who may view the object) — inline rows included; inline lines written before 0.1.0b12 stay raw until `snapadmin_redact_history` removes them, and the auto-generated REST
   filter/ordering/search parameters — a masked field is excluded from `?field=`, `?ordering=field`
   and `?search=` for a caller without PII access, so match/no-match, sort order or search hits can't
   be used as an oracle to recover the value a masked response body never reveals raw. With
@@ -796,7 +817,9 @@ Key protections:
   guarantee above holds because every surface reads through the same tenant-scoped manager — a raw SQL
   query, a custom management command calling `Model.objects` without binding a tenant, or a
   third-party package querying the table directly still leaks. This is not a substitute for a separate
-  schema or database where that level of isolation is required.
+  schema or database where that level of isolation is required. For a second, server-side layer, set
+  `SNAPADMIN_TENANT_BIND_HOOK` and use database row-level security (documentation,
+  `#tenant-database-policy`).
 - **Backups and restores are not tenant-scoped at all.** `snapadmin.backup` dumps the whole configured
   database (`pg_dump`/`mysqldump`/a raw SQLite file copy) below the ORM, entirely outside this
   feature's reach — a backup bundle contains every tenant's data, and restoring one is an all-tenants

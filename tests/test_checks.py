@@ -1777,6 +1777,7 @@ class TestInstalledAppsEntry:
 # ── integration ──────────────────────────────────────────────────────────────
 
 class TestIntegration:
+    @pytest.mark.django_db(databases="__all__")
     def test_default_config_is_clean(self):
         # The demo project's default settings must not raise any SnapAdmin check error.
         from django.core.checks import run_checks

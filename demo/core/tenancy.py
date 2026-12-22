@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from snapadmin.tenancy import ALL_TENANTS
+
 
 def _tenant_from_email(email: str | None) -> str | None:
     if not email or "@" not in email:
@@ -50,3 +52,23 @@ def resolve_demo_tenant_for_user(user: Any) -> str | None:
     if user is None:
         return None
     return _tenant_from_email(getattr(user, "email", None))
+
+
+def bind_demo_tenant_to_database(tenant: Any, connection: Any) -> None:
+    """``SNAPADMIN_TENANT_BIND_HOOK`` — hand the bound tenant to PostgreSQL, so a
+    row-level-security policy can enforce it too. Off by default in the demo: it
+    matters only once the tables have policies (see the documentation).
+
+    Session-level ``set_config`` for a direct or session-pooled connection. Behind
+    PgBouncer transaction pooling use ``true`` as the third argument together with
+    ``ATOMIC_REQUESTS``.
+    """
+    if connection.vendor != "postgresql":
+        return
+    everything = tenant is ALL_TENANTS
+    value = "" if tenant is None or everything else str(tenant)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('app.tenant', %s, false), set_config('app.all_tenants', %s, false)",
+            [value, "on" if everything else "off"],
+        )
