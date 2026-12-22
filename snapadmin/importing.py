@@ -75,8 +75,11 @@ have chosen differently by reading the code):
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import csv
 import io
+import itertools
 import json
 import os
 import re
@@ -161,7 +164,102 @@ def _import_fields(model) -> list:
     return list(model._meta.fields)
 
 
-def read_header(file_path: str, import_format: str) -> list[str]:
+#: Delimiters looked for in a CSV header line.
+CSV_DELIMITERS = (",", ";", "\t", "|")
+_SEP_LINE = re.compile(r'sep=([^"])', re.IGNORECASE)
+_UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+
+
+def _csv_encoding(name: str) -> str:
+    """The canonical name of the text codec ``name``, or :class:`SnapImportError`."""
+    try:
+        codec = codecs.lookup(name)
+    except (LookupError, ValueError):
+        codec = None
+    # "base64", "rot13" and friends are codecs but cannot decode a file.
+    if codec is None or not getattr(codec, "_is_text_encoding", True):
+        raise SnapImportError(f"Unknown CSV encoding {name!r}.")
+    return "utf-8" if codec.name == "utf-8-sig" else codec.name
+
+
+def _csv_delimiter(value: str) -> str:
+    """One delimiter character, accepting ``"\\t"`` and ``"tab"`` for a tab."""
+    if value == "\\t" or value.lower() == "tab":
+        return "\t"
+    if len(value) != 1 or value in '"\r\n':
+        raise SnapImportError(f"Unusable CSV delimiter {value!r}: pass one character, or 'tab'.")
+    return value
+
+
+def _scan_header(line: str, quoted: bool, counts: dict[str, int]) -> bool:
+    """Count delimiters outside quotes; return whether a quote is still open.
+
+    As in the csv module, a quote opens a quoted part only at the start of a
+    field, so the one in ``5" size`` is an ordinary character.
+    """
+    field_start = not quoted
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quoted:
+            if char == '"':
+                if line[index + 1 : index + 2] == '"':
+                    index += 1
+                else:
+                    quoted = False
+        elif char == '"' and field_start:
+            quoted, field_start = True, False
+        else:
+            field_start = char in counts
+            if field_start:
+                counts[char] += 1
+        index += 1
+    return quoted
+
+
+@contextlib.contextmanager
+def _open_csv(file_path: str, encoding: str, delimiter: str) -> Iterator[tuple]:
+    """Yield ``(lines, encoding, delimiter)``, blank arguments being detected.
+
+    ``lines`` starts at the header: a BOM and Excel's ``sep=`` line are gone.
+    Nothing but a UTF-16 BOM changes the UTF-8 default — a wrong guess would
+    corrupt data silently.
+    """
+    if not encoding:
+        with open(file_path, "rb") as raw:
+            encoding = "utf-16" if raw.read(2) in _UTF16_BOMS else "utf-8"
+    try:
+        with open(
+            file_path, newline="", encoding="utf-8-sig" if encoding == "utf-8" else encoding
+        ) as fh:
+            first = fh.readline().removeprefix("\ufeff")
+            sep = _SEP_LINE.fullmatch(first.rstrip("\r\n"))
+            if sep:
+                first = fh.readline()
+                delimiter = delimiter or sep.group(1)
+            head = [first] if first else []
+            if not delimiter:
+                counts = dict.fromkeys(CSV_DELIMITERS, 0)
+                quoted = _scan_header(first, False, counts)
+                while quoted and (line := fh.readline()):
+                    head.append(line)
+                    quoted = _scan_header(line, quoted, counts)
+                best = max(counts.values())
+                leaders = [char for char, count in counts.items() if count == best]
+                # The comma wins whenever it occurs, and every tie.
+                delimiter = "," if counts[","] or len(leaders) > 1 else leaders[0]
+            yield itertools.chain(head, fh), encoding, delimiter
+    except UnicodeError as exc:
+        raise SnapImportError(
+            f"{file_path} cannot be decoded as {encoding}. The encoding is not guessed: pass "
+            "--encoding, e.g. --encoding cp1252 for a file saved by Excel on Western "
+            "European Windows."
+        ) from exc
+
+
+def read_header(
+    file_path: str, import_format: str, *, encoding: str = "", delimiter: str = ""
+) -> list[str]:
     """Return the column names of ``file_path`` without reading the whole file.
 
     For NDJSON this is the key order of the *first* line — later lines may
@@ -170,11 +268,8 @@ def read_header(file_path: str, import_format: str) -> list[str]:
     ``field.null``/full_clean the same way a blank CSV cell is).
     """
     if import_format == "csv":
-        with open(file_path, newline="", encoding="utf-8-sig") as fh:
-            try:
-                return next(csv.reader(fh))
-            except StopIteration:
-                return []
+        with _open_csv(file_path, encoding, delimiter) as (lines, _, used):
+            return next(csv.reader(lines, delimiter=used), [])
     if import_format == "json":
         with open(file_path, encoding="utf-8") as fh:
             for line in fh:
@@ -186,11 +281,13 @@ def read_header(file_path: str, import_format: str) -> list[str]:
     raise SnapImportError(f"Unknown import format {import_format!r} (expected 'csv' or 'json').")
 
 
-def iter_input_rows(file_path: str, import_format: str) -> Iterator[dict]:
+def iter_input_rows(
+    file_path: str, import_format: str, *, encoding: str = "", delimiter: str = ""
+) -> Iterator[dict]:
     """Yield each data row of ``file_path`` as a ``{column: raw_value}`` dict."""
     if import_format == "csv":
-        with open(file_path, newline="", encoding="utf-8-sig") as fh:
-            yield from csv.DictReader(fh)
+        with _open_csv(file_path, encoding, delimiter) as (lines, _, used):
+            yield from csv.DictReader(lines, delimiter=used)
         return
     if import_format == "json":
         with open(file_path, encoding="utf-8") as fh:
@@ -524,6 +621,8 @@ def start_import(
     requested_by=None,
     resume: bool = False,
     tenant: Any = None,
+    encoding: str | None = None,
+    delimiter: str | None = None,
 ):
     """Create (or, with ``resume``, reuse) a :class:`SnapImportJob` for ``model``.
 
@@ -540,10 +639,21 @@ def start_import(
     ``snapadmin_import``); refuses to create the job otherwise. Every row
     this job creates is stamped with it (:func:`_process_row`), and a column
     mapped to the tenant field itself is rejected by :func:`check_write_surface`.
+
+    CSV files are read as UTF-8 (UTF-16 when the file has its BOM) and the
+    delimiter is detected from the header line: comma, semicolon, tab or pipe.
+    ``encoding`` and ``delimiter`` replace both; they are kept on the job, and a
+    resume with a different value is refused. Numbers with a decimal comma are
+    not converted.
     """
     from snapadmin.models import SnapImportJob
 
     fmt = import_format or guess_import_format(file_path)
+    options: dict[str, str] = {}
+    if encoding is not None:
+        options["csv_encoding"] = _csv_encoding(encoding)
+    if delimiter is not None:
+        options["csv_delimiter"] = _csv_delimiter(delimiter)
     source_name = os.path.basename(file_path)
 
     if resume:
@@ -556,11 +666,26 @@ def start_import(
             .first()
         )
         if existing is not None:
+            _refuse_options_for(existing.import_format, options)
+            # A job that wrote rows before it could record these was read as
+            # UTF-8 with commas, and has to go on that way.
+            legacy = {"csv_encoding": "utf-8", "csv_delimiter": ","}
+            for name, value in options.items():
+                stored = getattr(existing, name) or (
+                    legacy[name] if existing.processed_rows else ""
+                )
+                if stored and stored != value:
+                    raise SnapImportError(
+                        f"Cannot resume with {name.removeprefix('csv_')} {value!r}: this job "
+                        f"reads the file with {stored!r}."
+                    )
+                setattr(existing, name, value)
             existing.status = SnapImportJob.Status.PENDING
             existing.error = ""
-            existing.save(update_fields=["status", "error"])
+            existing.save(update_fields=["status", "error", *options])
             return existing
 
+    _refuse_options_for(fmt, options)
     tenant_id = ""
     if is_tenant_scoped(model):
         if tenant is None:
@@ -586,7 +711,13 @@ def start_import(
         on_conflict=on_conflict,
         requested_by=requested_by,
         tenant_id=tenant_id,
+        **options,
     )
+
+
+def _refuse_options_for(import_format: str, options: dict[str, str]) -> None:
+    if options and import_format != "csv":
+        raise SnapImportError("encoding and delimiter apply to CSV files only.")
 
 
 class _ImportCounts(TypedDict):
@@ -679,6 +810,14 @@ def run_import_job(
         }
 
 
+def _read_options(job) -> dict[str, str]:
+    """How ``job`` reads its file; blank values are detected."""
+    encoding, delimiter = job.csv_encoding, job.csv_delimiter
+    if job.import_format == "csv" and job.processed_rows:
+        encoding, delimiter = encoding or "utf-8", delimiter or ","
+    return {"encoding": encoding, "delimiter": delimiter}
+
+
 def _resolve_import_plan(job, file_path: str):
     """The column map and natural key this file/model pair will be read with.
 
@@ -687,7 +826,7 @@ def _resolve_import_plan(job, file_path: str):
     key whose fields the file does not carry — before a single row is written.
     """
     model = job.target_model()
-    header = read_header(file_path, job.import_format)
+    header = read_header(file_path, job.import_format, **_read_options(job))
     if not header:
         raise SnapImportError(f"{file_path} has no header row (or is empty) — nothing to import.")
 
@@ -752,6 +891,11 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
     Status = SnapImportJob.Status
     model, column_map, natural_key, unmapped_columns = _resolve_import_plan(job, file_path)
 
+    options = _read_options(job)
+    if job.import_format == "csv":
+        with _open_csv(file_path, **options) as (_, encoding, delimiter):
+            options = {"encoding": encoding, "delimiter": delimiter}
+
     if job.started_at is None:
         job.started_at = timezone.now()
     if not job.report_file_name:
@@ -761,8 +905,20 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
         # this stays memory-flat) — the price of a progress percentage
         # instead of only a raw processed-rows count. Unset on resume (the
         # file hasn't changed), so this never re-runs on a later attempt.
-        job.total_rows = sum(1 for _ in iter_input_rows(file_path, job.import_format))
-    job.save(update_fields=["started_at", "report_file_name", "total_rows"])
+        # It also decodes the whole file, so an unreadable one writes no row.
+        job.total_rows = sum(1 for _ in iter_input_rows(file_path, job.import_format, **options))
+    # Recorded only now: a run that could not read the file stays free to be
+    # resumed with other values.
+    job.csv_encoding, job.csv_delimiter = options["encoding"], options["delimiter"]
+    job.save(
+        update_fields=[
+            "started_at",
+            "report_file_name",
+            "total_rows",
+            "csv_encoding",
+            "csv_delimiter",
+        ]
+    )
 
     report_path, skip_rows = _prepare_report_file(job)
     row_number = skip_rows
@@ -770,7 +926,7 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
 
     report_handle = open(report_path, "ab")
     try:
-        rows = iter_input_rows(file_path, job.import_format)
+        rows = iter_input_rows(file_path, job.import_format, **options)
         for _ in range(skip_rows):
             try:
                 next(rows)

@@ -29,6 +29,9 @@ PUBLIC_IMPORTS = [
     "snapadmin.tasks.send_heartbeat",
     "snapadmin.limits.login_guard",
     "snapadmin.limits.LoginAttempt",
+    "snapadmin.limits.release",
+    "snapadmin.limits.reset",
+    "snapadmin.limits.login_unlock",
     "snapadmin.limits.DEFAULT_LOGIN_LIMITS",
     "snapadmin.login.LoginGuardMixin",
     "snapadmin.login.GuardedAuthenticationForm",
@@ -415,6 +418,7 @@ def test_apitoken_signatures():
 
     assert _params(APIToken.create_for_user) == [
         "user", "token_name", "allowed_models", "allowed_scopes", "expires_in_days",
+        "tenant_id",
     ]
     assert _params(APIToken.can_access_model) == ["self", "app_label", "model_name"]
     assert _params(APIToken.rotate) == ["self", "request"]

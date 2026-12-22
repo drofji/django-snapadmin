@@ -1947,7 +1947,12 @@ def check_empty_admin_forms(app_configs, **kwargs):
     to ``show_in_form``, and warning about it is noise a project can only silence
     by hiding the genuine cases along with it.
     """
-    from snapadmin.admin_gen import _admin_option, _forward_fields, _plain_form_fields
+    from snapadmin.admin_gen import (
+        _admin_option,
+        _forward_fields,
+        _has_no_admin_form,
+        _plain_form_fields,
+    )
 
     empty = sorted(
         model._meta.label
@@ -1955,7 +1960,7 @@ def check_empty_admin_forms(app_configs, **kwargs):
         if is_registered(model)
         and _admin_option(model, "admin_enabled")
         # A view-only admin has no form to be empty; it shows the whole row (#EXT3p).
-        and not _admin_option(model, "admin_read_only")
+        and not _has_no_admin_form(model)
         and _generated_admin_would_render(model)
         and not (
             any(getattr(f, "show_in_form", None) for f in _forward_fields(model))
@@ -1974,6 +1979,31 @@ def check_empty_admin_forms(app_configs, **kwargs):
             id="snapadmin.W015",
         )
     ]
+
+
+def check_admin_read_only(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E035``: an ``admin_read_only`` that is neither a bool (or ``None``)
+    nor a collection of ``"add"``, ``"change"``, ``"delete"``. Its generated admin
+    blocks all three, which is not what was written."""
+    from snapadmin.admin_gen import _admin_option, _valid_read_only
+
+    errors: list[CheckMessage] = []
+    for model in apps.get_models():
+        if not is_registered(model) or not _admin_option(model, "admin_enabled"):
+            continue
+        value = _admin_option(model, "admin_read_only")
+        if value is None or _valid_read_only(value):
+            continue
+        errors.append(
+            Error(
+                f"{model._meta.label}.admin_read_only is {value!r} — its admin blocks add, "
+                "change and delete.",
+                hint='Set True, False, or a collection such as {"add", "delete"}.',
+                obj=model,
+                id="snapadmin.E035",
+            )
+        )
+    return errors
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2968,6 +2998,30 @@ def _bind_hook_problem(value: object) -> str:
     return ""
 
 
+def _token_tenant_resolver_problem(value: object) -> str:
+    """Why ``SNAPADMIN_TOKEN_TENANT_RESOLVER`` can never be called, or ``""``."""
+    if not value:
+        return ""  # unset: every tenant-bound token is refused
+    if isinstance(value, str):
+        try:
+            value = import_string(value)
+        except Exception as exc:  # a module may raise anything while importing
+            return f"cannot be imported ({type(exc).__name__})"
+    if not callable(value):
+        return "is not callable"
+    if inspect.iscoroutinefunction(value) or inspect.iscoroutinefunction(
+        vars(type(value)).get("__call__")
+    ):
+        return "is async, so no tenant would ever be accepted"
+    try:
+        inspect.signature(value).bind(None, "")
+    except TypeError:
+        return "does not accept (user, tenant_id)"
+    except ValueError:  # a builtin without a signature: nothing to check
+        pass
+    return ""
+
+
 def _heartbeat_url_problem(value: object) -> bool:
     """Whether ``SNAPADMIN_HEARTBEAT_URL`` is set to something no ping can reach."""
     if value is None or value == "":
@@ -3013,6 +3067,16 @@ def _login_setting_errors() -> list[CheckMessage]:
                 "or every guarded login fails.",
                 hint="Map 'account_ip', 'account' and 'ip' to {period_seconds: count}, or to "
                 "None to switch that counter off.",
+                id="snapadmin.E029",
+            )
+        )
+    source = get_setting("SNAPADMIN_ALERT_SOURCE_NAME", "")
+    if source is not None and not isinstance(source, str):
+        errors.append(
+            Error(
+                f"SNAPADMIN_ALERT_SOURCE_NAME is {type(source).__name__}, not a string — "
+                "alerts would not name their source.",
+                hint='Set it to a short name such as "prod-eu", or leave it "".',
                 id="snapadmin.E029",
             )
         )
@@ -3063,6 +3127,17 @@ def check_setting_values(app_configs, **kwargs) -> list[CheckMessage]:
                 f"SNAPADMIN_TENANT_BIND_HOOK {problem} — every database query would fail, "
                 "or the database would never be told the tenant.",
                 hint="Set a callable hook(tenant, connection), its dotted path, or leave it unset.",
+                id="snapadmin.E029",
+            )
+        )
+    problem = _token_tenant_resolver_problem(get_setting("SNAPADMIN_TOKEN_TENANT_RESOLVER", None))
+    if problem:
+        errors.append(
+            Error(
+                f"SNAPADMIN_TOKEN_TENANT_RESOLVER {problem} — requests with a tenant-bound "
+                "API token would fail.",
+                hint="Set a callable resolver(user, tenant_id), its dotted path, or leave it "
+                "unset.",
                 id="snapadmin.E029",
             )
         )
@@ -3272,6 +3347,7 @@ ALL_CHECKS = [
     check_snapadmin_profile_contradiction,
     check_api_extras_installed,
     check_empty_admin_forms,
+    check_admin_read_only,
     check_plain_model_admin_keywords,
     check_tenant_scoping,
     check_sharding_config,

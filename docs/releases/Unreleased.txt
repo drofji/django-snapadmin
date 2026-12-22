@@ -85,8 +85,30 @@ Breaking
   ``snapadmin_info``, and alert-delivery failures raised by third-party code, no longer carry the
   exception's message. Alert on the type, not on the message.
 
+* **Slack alerts have a new shape.** ``text`` holds only the title; summary and lines moved to one
+  attachment coloured by severity, and ``&``, ``<``, ``>`` are escaped. Update anything that reads the alert
+  body from ``text``.
+
 Added
 -----
+
+* **API tokens can be bound to one tenant** (``APIToken.tenant_id``). Set
+  ``SNAPADMIN_TOKEN_TENANT_RESOLVER`` (default ``None``, such tokens are refused), for example
+  ``"myproject.tenancy.token_tenant"``. It limits rows, not permissions: do not give such a token to a
+  superuser account, and use ``SnapTenantRebindMixin`` on your own DRF views. Run ``migrate``: migration
+  ``snapadmin.0009`` adds three columns (this one and the two CSV options of import jobs).
+
+* **``admin_read_only`` also takes a collection** of ``"add"``, ``"change"``, ``"delete"``, for example
+  ``{"change", "delete"}``. Admin only; inlines are not covered. An invalid value is ``snapadmin.E035``.
+
+* **``limits.release()``, ``limits.reset()``, ``limits.login_unlock()``** and
+  ``manage.py snapadmin_login_unlock IDENTIFIER [--ip ADDRESS]`` undo counting from another process.
+
+* **``SNAPADMIN_ALERT_SOURCE_NAME``** (default ``""``), for example ``"prod-eu"``, names the installation
+  in alert subjects and in the JSON webhook (``source_name``).
+
+* **``snapadmin_import --encoding`` and ``--delimiter``** (``start_import(..., encoding=None,
+  delimiter=None)``), for example ``--encoding cp1252 --delimiter ";"``. Decimal commas are not converted.
 
 * **``EsMirrorMixin``** (``snapadmin.EsMirrorMixin``, also in ``snapadmin.models``) gives a plain
   ``@snap_model`` model the Elasticsearch mirror: inherit it and set
@@ -163,6 +185,13 @@ Added
   ``SNAPADMIN_DATA_RETENTION_*`` settings never do (a plain model with its own ``purge_expired`` and
   only such a value is no longer swept). New checks: ``snapadmin.E030`` (missing or wrong-typed
   field) and ``snapadmin.W038`` (class attributes without keywords).
+
+Changed
+-------
+
+* **CSV import detects the delimiter** from the header line (comma, semicolon, tab, pipe; comma wins),
+  honours Excel's ``sep=`` line and reads UTF-16 with BOM. A comma-less header containing ``;``, tab or ``|``
+  is now split; before it was one column.
 
 Fixed
 -----

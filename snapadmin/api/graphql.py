@@ -17,6 +17,8 @@ import graphene
 from graphene_django import DjangoObjectType
 from graphene_django import converter as graphene_converter
 from graphene_django.views import GraphQLView
+from django.core.exceptions import PermissionDenied
+from django.http import JsonResponse
 from django.apps import apps
 from django.db import models
 from django.db.models import Model, QuerySet
@@ -253,7 +255,13 @@ class SnapGraphQLView(GraphQLView):
         # finalize_response) — this dispatch() is one Python scope.
         from snapadmin.tenancy import resolve_tenant_for_request, use_tenant
 
-        with use_tenant(resolve_tenant_for_request(request)):
+        try:
+            tenant = resolve_tenant_for_request(request)
+        except PermissionDenied as exc:
+            # A tenant-bound token whose owner lost the tenant: the GraphQL error
+            # shape, not Django's HTML page.
+            return JsonResponse({"errors": [{"message": str(exc)}]}, status=403)
+        with use_tenant(tenant):
             return super().dispatch(request, *args, **kwargs)
 
 

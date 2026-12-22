@@ -124,6 +124,7 @@ MAPPED_COMMANDS = [
     "snap_migrate",
     "snapadmin_age_keygen",
     "snapadmin_redact_history",
+    "snapadmin_login_unlock",
 ]
 
 

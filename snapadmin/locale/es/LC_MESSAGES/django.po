@@ -799,6 +799,18 @@ msgstr "El backend de almacenamiento no está disponible."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Demasiados intentos fallidos de inicio de sesión. Inténtelo de nuevo más tarde."
 
+msgid "CSV Encoding"
+msgstr "Codificación CSV"
+
+msgid "CSV Delimiter"
+msgstr "Delimitador CSV"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "El único inquilino en el que funciona este token. Vacío: el inquilino se determina a partir de la solicitud, como en un inicio de sesión."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Este inquilino no está disponible para el propietario del token."
+
 #~ msgid "English"
 #~ msgstr "Inglés"
 

@@ -798,6 +798,18 @@ msgstr "Il backend di archiviazione non è disponibile."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Troppi tentativi di accesso non riusciti. Riprova più tardi."
 
+msgid "CSV Encoding"
+msgstr "Codifica CSV"
+
+msgid "CSV Delimiter"
+msgstr "Delimitatore CSV"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "L'unico tenant in cui funziona questo token. Vuoto: il tenant viene determinato dalla richiesta, come per un accesso."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Questo tenant non è disponibile per il proprietario del token."
+
 #~ msgid "English"
 #~ msgstr "Inglese"
 

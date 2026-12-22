@@ -178,7 +178,7 @@ On the model itself:
 | `data_retention_days = 365` | The GDPR purge deletes rows older than this — or `data_retention_date_field = "delete_at"` for a per-row deadline |
 | `es_storage_mode = EsStorageMode.DUAL` | Mirror rows to Elasticsearch. Pair it with `es_mapping` or `es_auto_mapping = True` — a mirror with neither would index ids only, so `snapadmin.E026` refuses it |
 | `tenant_scoped = True` | Row-level isolation: unreachable without a bound tenant |
-| `admin_read_only = True` | The generated admin only shows the rows — no add/change/delete, every field read-only, [no `show_in_form` needed](https://drofji.github.io/django-snapadmin/#admin-read-only) |
+| `admin_read_only = True` | The generated admin only shows the rows — no add/change/delete (or block some: `{"change", "delete"}`), every field read-only, [no `show_in_form` needed](https://drofji.github.io/django-snapadmin/#admin-read-only) |
 
 30+ field types (`SnapPhoneField`, `SnapColorField`, `SnapStatusBadgeField`, …) and the layout kwargs
 (`tab`, `row`, `autocomplete`, `wysiwyg`, upload validation) are in

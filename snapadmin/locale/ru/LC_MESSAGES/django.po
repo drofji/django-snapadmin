@@ -784,6 +784,18 @@ msgstr "Хранилище данных недоступно."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Слишком много неудачных попыток входа. Повторите попытку позже."
 
+msgid "CSV Encoding"
+msgstr "Кодировка CSV"
+
+msgid "CSV Delimiter"
+msgstr "Разделитель CSV"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "Единственный арендатор, в котором работает этот токен. Пусто: арендатор определяется по запросу, как при входе в систему."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Этот арендатор недоступен владельцу токена."
+
 #~ msgid "English"
 #~ msgstr "Английский"
 

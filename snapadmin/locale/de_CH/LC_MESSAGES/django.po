@@ -799,6 +799,18 @@ msgstr "Das Speicher-Backend ist nicht verfügbar."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Zu viele fehlgeschlagene Anmeldeversuche. Bitte versuchen Sie es später erneut."
 
+msgid "CSV Encoding"
+msgstr "CSV-Zeichenkodierung"
+
+msgid "CSV Delimiter"
+msgstr "CSV-Trennzeichen"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "Der einzige Mandant, in dem dieses Token funktioniert. Leer: Der Mandant wird wie bei einer Anmeldung aus der Anfrage ermittelt."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Dieser Mandant steht dem Eigentümer des Tokens nicht zur Verfügung."
+
 #~ msgid "English"
 #~ msgstr "Englisch"
 

@@ -37,11 +37,13 @@ module; it is simply invisible to every tenant until something assigns it.
 from __future__ import annotations
 
 import contextvars
+import inspect
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction, sync_to_async
+from django.core.exceptions import PermissionDenied
 from django.db import connections
 from django.db import models as django_models
 from django.db.backends.signals import connection_created
@@ -446,8 +448,55 @@ def tenant_field(**kwargs: Any) -> django_models.CharField:
     return django_models.CharField(**opts)
 
 
+def _bound_api_token(request: Any) -> Any:
+    """The tenant-bound ``APIToken`` that authenticated ``request``, or ``None``.
+
+    Never triggers authentication: a DRF request authenticates lazily on the first
+    read of ``.auth``, so only what it has already stored is looked at.
+    """
+    attributes = getattr(request, "__dict__", {})
+    if "_request" in attributes:
+        auth = attributes.get("_auth")
+    else:
+        auth = getattr(request, "auth", None)
+    if auth is None:
+        return None
+    from snapadmin.models import APIToken
+
+    return auth if isinstance(auth, APIToken) and auth.tenant_id else None
+
+
+def resolve_token_tenant(user: Any, tenant_id: str) -> Any:
+    """The value to bind for an API token of ``user`` bound to ``tenant_id``, or ``None``.
+
+    The setting ``SNAPADMIN_TOKEN_TENANT_RESOLVER`` is ``resolver(user, tenant_id)
+    -> tenant value | None``, or its dotted path: whether this user may work in
+    that tenant *now*, and if so the value to bind. ``None`` means no. So does
+    anything that is not one tenant: an unset setting, :data:`ALL_TENANTS`, an
+    empty string, a bool (a predicate is not a resolver) or an awaitable.
+    """
+    path = get_setting("SNAPADMIN_TOKEN_TENANT_RESOLVER", None)
+    if not path:
+        return None
+    resolver = import_string(path) if isinstance(path, str) else path
+    value = resolver(user, tenant_id)
+    if inspect.isawaitable(value):
+        if inspect.iscoroutine(value):
+            value.close()
+        return None
+    if value is ALL_TENANTS or isinstance(value, bool) or value == "":
+        return None
+    return value
+
+
 def resolve_tenant_for_request(request: Any) -> Any:
     """The current tenant for an HTTP request, via ``SNAPADMIN_TENANT_RESOLVER``.
+
+    A request authenticated by an ``APIToken`` with a ``tenant_id`` is the
+    exception: the token's tenant decides, checked by
+    :func:`resolve_token_tenant` on every request, and
+    ``SNAPADMIN_TENANT_RESOLVER`` is not asked. A refusal raises
+    ``PermissionDenied`` — never a fall-back to the owner's own tenant.
 
     The setting is a dotted path to ``resolver(request) -> tenant value |
     None``. Unset (the default) resolves every request to ``None`` — every
@@ -456,6 +505,12 @@ def resolve_tenant_for_request(request: Any) -> Any:
     resolver of its own (typically reading a claim off ``request.user``, a
     subdomain, or a header validated upstream).
     """
+    token = _bound_api_token(request)
+    if token is not None:
+        value = resolve_token_tenant(token.user, token.tenant_id)
+        if value is None:
+            raise PermissionDenied("This token's tenant is not available to its owner.")
+        return value
     path = get_setting("SNAPADMIN_TENANT_RESOLVER", None)
     if not path:
         return None

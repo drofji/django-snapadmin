@@ -44,6 +44,7 @@ from snapadmin.tenancy import (
     _iterate_as,
     _tenant_attname,
     _tenant_model_field_name,
+    _bound_api_token,
     _tenant_value,
     get_current_tenant,
     is_tenant_scoped,
@@ -287,8 +288,12 @@ class APITokenViewSet(
 
     def get_queryset(self):
         if self.request.user.is_superuser:
-            return APIToken.objects.select_related("user").all()
-        return APIToken.objects.filter(user=self.request.user)
+            tokens = APIToken.objects.select_related("user").all()
+        else:
+            tokens = APIToken.objects.filter(user=self.request.user)
+        caller = _bound_api_token(self.request)
+        # A tenant-bound token sees and manages tokens of its own tenant only.
+        return tokens if caller is None else tokens.filter(tenant_id=caller.tenant_id)
 
     def get_serializer_class(self):
         if self.action == "create":

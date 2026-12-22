@@ -796,6 +796,18 @@ msgstr "De opslagbackend is niet beschikbaar."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Te veel mislukte aanmeldpogingen. Probeer het later opnieuw."
 
+msgid "CSV Encoding"
+msgstr "CSV-codering"
+
+msgid "CSV Delimiter"
+msgstr "CSV-scheidingsteken"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "De enige tenant waarin dit token werkt. Leeg: de tenant wordt uit het verzoek bepaald, zoals bij een aanmelding."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Deze tenant is niet beschikbaar voor de eigenaar van het token."
+
 #~ msgid "English"
 #~ msgstr "Engels"
 

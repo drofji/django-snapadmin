@@ -23,7 +23,8 @@ inbound API guard and an outbound client alike::
         call_the_upstream_api()
 
 :func:`login_guard` builds the failed-login limits on the same counters (the
-form using it is :mod:`snapadmin.login`).
+form using it is :mod:`snapadmin.login`). :func:`release`, :func:`reset` and
+:func:`login_unlock` undo counting from outside the process that counted.
 
 Design notes
 ------------
@@ -86,7 +87,7 @@ import ipaddress
 import math
 import time
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -198,7 +199,8 @@ def _decrement(
     cache: BaseCache, cache_key: str, *, timeout: float = CONCURRENCY_TIMEOUT_SECONDS
 ) -> None:
     try:
-        cache.decr(cache_key)
+        if cache.decr(cache_key) < 0:
+            cache.incr(cache_key)  # released twice: a slot count never goes negative
     except ValueError:
         return  # Already expired/evicted — nothing to release.
     _keep_expiry(cache, cache_key, timeout)
@@ -315,6 +317,37 @@ def cooldown(key: str, seconds: float, *, cache_alias: Optional[str] = None) -> 
     """
     cache = caches[cache_alias] if cache_alias else _cache()
     cache.set(_cooldown_cache_key(key), True, seconds)
+
+
+def release(key: str, *, cache_alias: Optional[str] = None) -> None:
+    """Give back one concurrency slot of ``key``, never going below zero.
+
+    For a process that no longer holds the :class:`Reservation` (a task that
+    finishes what a request started). A holder of the reservation uses
+    :meth:`Reservation.release`; calling both gives back two slots.
+    """
+    cache = caches[cache_alias] if cache_alias else _cache()
+    _decrement(cache, _concurrency_cache_key(key))
+
+
+def reset(key: str, *, periods: Iterable[int] = (), cache_alias: Optional[str] = None) -> None:
+    """Forget everything counted under ``key``.
+
+    Clears the concurrency counter and the cooldown and, for each period in
+    seconds named in ``periods``, the fixed window and every live sliding window
+    counter. A cache cannot be searched, so a period not named stays counted.
+    ``key`` and the periods are read as :func:`reserve` reads them.
+    """
+    cache = caches[cache_alias] if cache_alias else _cache()
+    cache_keys = [_concurrency_cache_key(key), _cooldown_cache_key(key)]
+    for period_seconds in periods:
+        cache_keys.append(_window_cache_key(key, period_seconds))
+        current = int(_now() * SLIDING_BUCKETS // period_seconds)
+        cache_keys.extend(
+            _sliding_cache_key(key, period_seconds, bucket)
+            for bucket in range(current - SLIDING_BUCKETS, current + 2)
+        )
+    cache.delete_many(cache_keys)
 
 
 def reserve(
@@ -443,6 +476,11 @@ def _client_ip(request: Optional[HttpRequest]) -> Optional[str]:
         raw = resolver(request)
     else:
         raw = request.META.get("REMOTE_ADDR")
+    return _counted_address(raw)
+
+
+def _counted_address(raw: object) -> Optional[str]:
+    """``raw`` in the form the counters use, or ``None`` if it is no IP address."""
     try:
         address = ipaddress.ip_address(str(raw).split("%")[0].strip())
     except ValueError:
@@ -452,6 +490,10 @@ def _client_ip(request: Optional[HttpRequest]) -> Optional[str]:
             return str(ipaddress.ip_network((address, 64), strict=False))
         address = address.ipv4_mapped
     return str(address)
+
+
+def _login_account(identifier: str) -> str:
+    return unicodedata.normalize("NFKC", str(identifier)).strip().casefold()
 
 
 def _login_key(kind: str, value: str) -> str:
@@ -507,7 +549,7 @@ def login_guard(
     usable client address only the ``account`` counter applies. Only keyed hashes
     of the identifier and address reach the cache. Cache errors propagate.
     """
-    account = unicodedata.normalize("NFKC", str(identifier)).strip().casefold()
+    account = _login_account(identifier)
     address = _client_ip(request)
     values = {
         "account_ip": None if address is None else f"{account}\0{address}",
@@ -536,3 +578,35 @@ def login_guard(
         attempt.succeeded()  # nothing was tried, so nothing stays counted
         attempt.retry_after = max(waits)
     return attempt
+
+
+def login_unlock(
+    identifier: str, *, ip: Optional[str] = None, cache_alias: Optional[str] = None
+) -> None:
+    """Clear the :func:`login_guard` counters of one account.
+
+    Without ``ip`` only the ``account`` counter is cleared. ``account_ip`` cannot
+    be cleared without the address, because its key contains it, and the ``ip``
+    counter belongs to everyone behind that address. With ``ip`` all three are
+    cleared; an IPv6 address stands for its /64.
+
+    The windows cleared are those of ``SNAPADMIN_LOGIN_LIMITS`` and of
+    :data:`DEFAULT_LOGIN_LIMITS`. A period passed only as ``login_guard(limits=...)``
+    is not known here.
+
+    Raises ``ValueError`` if ``ip`` is not an IP address.
+    """
+    address = None
+    if ip is not None:
+        address = _counted_address(ip)
+        if address is None:
+            raise ValueError(f"{ip!r} is not an IP address.")
+    account = _login_account(identifier)
+    values = {"account": account}
+    if address is not None:
+        values["account_ip"] = f"{account}\0{address}"
+        values["ip"] = address
+    configured = _login_limits(None)
+    for kind, value in values.items():
+        periods = set(DEFAULT_LOGIN_LIMITS[kind]) | set(configured.get(kind, {}))
+        reset(_login_key(kind, value), periods=periods, cache_alias=cache_alias)

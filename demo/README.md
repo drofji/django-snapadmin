@@ -130,6 +130,9 @@ python demo/manage.py snapadmin_import --model demo.Category --file /tmp/categor
     --natural-key name --on-conflict update   # re-run: updates the same row instead of failing
 ```
 
+A semicolon file saved by Excel on Western European Windows needs
+`--encoding cp1252` (the delimiter is detected; `--delimiter ";"` sets it).
+
 Run `python demo/manage.py snapadmin_info` against this project to see the diagnostics
 report — version, the database/Elasticsearch/Celery status, and the demo's registered
 models with their storage modes — or `snapadmin_info --health-check` for a probe-only
@@ -220,6 +223,11 @@ read-guarded `reorder_cost` is not indexed. Old admin history can be checked for
 
 **Failed-login limits:** the landing page uses `GuardedAuthenticationForm`; set
 `SNAPADMIN_LOGIN_GUARD_ADMIN=True` to guard the admin login too.
+
+Unlock an account with `python demo/manage.py snapadmin_login_unlock USERNAME --ip 203.0.113.7`.
+
+**Tenant-bound API token:** in the admin set *Tenant* to the owner's email domain, or
+`POST /api/tokens/` with `{"token_name": "x", "tenant_id": "example.com"}`.
 
 **Heartbeat:** set `SNAPADMIN_HEARTBEAT_URL` and run Celery Beat; `snapadmin.send_heartbeat` is
 already scheduled.

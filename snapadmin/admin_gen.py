@@ -29,7 +29,7 @@ costs nothing but a dict lookup.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -244,11 +244,43 @@ def _admin_option(model: type, name: str) -> Any:
     return getattr(SnapModel, name)
 
 
+#: What ``admin_read_only`` can block; ``True`` blocks all of them.
+_WRITE_ACTIONS = frozenset({"add", "change", "delete"})
+
+
+def _valid_read_only(value: object) -> bool:
+    """A bool, or a collection naming some of :data:`_WRITE_ACTIONS`."""
+    if isinstance(value, bool):
+        return True
+    return isinstance(value, (set, frozenset, list, tuple)) and all(
+        isinstance(item, str) and item in _WRITE_ACTIONS for item in value
+    )
+
+
+def _blocked_actions(value: Any) -> frozenset[str]:
+    """The actions an ``admin_read_only`` value blocks. ``None`` blocks none; an
+    invalid value blocks all of them (``snapadmin.E035`` reports it)."""
+    if value is None or value is False:
+        return frozenset()
+    if value is True or not _valid_read_only(value):
+        return _WRITE_ACTIONS
+    return frozenset(value)
+
+
+def _is_admin_restricted(model: type) -> bool:
+    """Whether ``model``'s generated admin blocks any write action."""
+    return bool(_blocked_actions(_admin_option(model, "admin_read_only")))
+
+
+def _has_no_admin_form(model: type) -> bool:
+    """Whether neither an add nor a change form can be submitted."""
+    return {"add", "change"} <= _blocked_actions(_admin_option(model, "admin_read_only"))
+
+
 def _validate_admin_keywords(given: dict[str, Any]) -> dict[str, Any]:
     """Type-check the admin keywords of ``@snap_model()``; lists are copied."""
     flags = (
         "admin_enabled",
-        "admin_read_only",
         "compressed_fields",
         "warn_unsaved_form",
         "list_filter_submit",
@@ -264,7 +296,14 @@ def _validate_admin_keywords(given: dict[str, Any]) -> dict[str, Any]:
     }
     checked = dict(given)
     for name, value in given.items():
-        if name in flags:
+        if name == "admin_read_only":
+            if not _valid_read_only(value):
+                raise TypeError(
+                    f'{name} must be a bool or a collection of "add", "change", "delete", '
+                    f"got {value!r}."
+                )
+            checked[name] = value if isinstance(value, bool) else frozenset(value)
+        elif name in flags:
             optional = name == "admin_list_display_pk"
             if not (isinstance(value, bool) or (optional and value is None)):
                 raise TypeError(f"{name} must be a bool, got {value!r}.")
@@ -458,9 +497,10 @@ def _flat_names(entries) -> list[str]:
     return names
 
 
-def _read_only_permissions() -> dict[str, Any]:
+def _read_only_permissions(blocked: frozenset[str]) -> dict[str, Any]:
     """The permission methods of an ``admin_read_only`` model's generated admin
-    (#EXT3p): view only, for everyone — a superuser included."""
+    (#EXT3p): each blocked action is refused for everyone, a superuser included.
+    The others are left to Django's own permission checks — never widened."""
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -471,11 +511,12 @@ def _read_only_permissions() -> dict[str, Any]:
     def has_delete_permission(self, request, obj=None):
         return False
 
-    return {
-        "has_add_permission": has_add_permission,
-        "has_change_permission": has_change_permission,
-        "has_delete_permission": has_delete_permission,
+    methods = {
+        "add": has_add_permission,
+        "change": has_change_permission,
+        "delete": has_delete_permission,
     }
+    return {f"has_{action}_permission": methods[action] for action in sorted(blocked)}
 
 
 def _layout_source(model, name: str, displays: dict[str, Any]):
@@ -658,7 +699,9 @@ def _read_admin_fields(model, option: Callable[[str], Any]) -> tuple[Any, dict, 
     # mixins (#EXT3o) — not only model.__dict__.
     attr_fields = _declared_attributes(model)
 
-    read_only = bool(option("admin_read_only"))
+    blocked = _blocked_actions(option("admin_read_only"))
+    # No form can be submitted at all: the page only shows the row.
+    read_only = {"add", "change"} <= blocked
     form_fields = [
         f.name
         for f in forward_fields
@@ -709,7 +752,12 @@ def _read_admin_fields(model, option: Callable[[str], Any]) -> tuple[Any, dict, 
         if isinstance(attr_value, snapfields.SnapFunctionField) and attr_value.show_in_form
     }
 
+    # Only the change form is blocked: it shows what a view-only admin would.
+    shown_fields = form_fields or [f.name for f in forward_fields if not f.auto_created]
+
     def dynamic_get_readonly_fields(self, request, obj=None):
+        if obj is not None and "change" in blocked and not read_only:
+            return self._snap_guard_readonly(request, [*shown_fields, *form_displays])
         if read_only:
             # Every entry, so the view page's form is built with no input at
             # all — a non-editable column (auto_now_add) in a form is an error.
@@ -735,8 +783,7 @@ def _read_admin_fields(model, option: Callable[[str], Any]) -> tuple[Any, dict, 
     # (e.g. after a field's safe_html flag changes) always reflects the
     # current field state.
     generated_overrides = {"get_readonly_fields": dynamic_get_readonly_fields}
-    if read_only:
-        generated_overrides.update(_read_only_permissions())
+    generated_overrides.update(_read_only_permissions(blocked))
 
     list_filter = _list_filter_for(meta_fields)
 
@@ -1037,7 +1084,7 @@ class AdminGenMixin:
         _meta: Any
         __name__: str
         admin_enabled: bool
-        admin_read_only: bool
+        admin_read_only: bool | Collection[str]
         admin_mixins: list[type]
         admin_overrides: dict[str, Any]
         admin_tabs: list[dict[str, Any]]

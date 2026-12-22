@@ -190,6 +190,11 @@ Key protections:
   `token_has_scope()` — SnapAdmin only stores and matches them, the meaning is the project's. Unlike
   `allowed_models`, an **empty** `allowed_scopes` denies every scope check (fail-closed): there is no
   Django-permission equivalent an opaque string could delegate to.
+- **A token can be bound to one tenant** (`tenant_id`). `SNAPADMIN_TOKEN_TENANT_RESOLVER` (default `None`,
+  which refuses every such token) is asked on every request whether the owner may still work there. The
+  binding limits **rows, not permissions**: `/api/users/` and `allowed_models` are not tenant-aware, so do
+  not give a tenant-bound token to a superuser account. A project's own DRF view that accepts API tokens
+  without `snapadmin.tenancy.SnapTenantRebindMixin` ignores the token's tenant.
 - **Rotation is the supported response to a leaked key.** `POST /api/tokens/<id>/rotate/` (or the
   `APIToken.rotate()` model method) replaces the secret **in place** — same row, id, scopes and
   history — and the old key stops authenticating immediately. The new raw key is returned once, the
@@ -332,7 +337,9 @@ Key protections:
   answers `False` to `has_add_permission` / `has_change_permission` / `has_delete_permission` for
   every user, superusers included, so a log the application writes cannot be edited or deleted
   through the admin. A project mixin in `admin_mixins` can widen one deliberately. It does not touch
-  the API — set `api_read_only` as well.
+  the API — set `api_read_only` as well. A collection such as `{"change", "delete"}` blocks
+  those actions only. Inlines are not covered: blocking `"delete"` does not stop deleting child rows
+  through an inline.
 - **`api_field_permissions`** gates an individual field's presence and writability behind a Django
   permission — `{"salary": {"read": "hr.view_salary", "write": "hr.change_salary"}}` — a third guard
   alongside `api_exclude_fields` (absolute) and `api_write_fields` (its own, unchanged, silent-drop

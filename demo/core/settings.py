@@ -594,6 +594,8 @@ SNAPADMIN_PURGE_EXTERNAL = env_bool('SNAPADMIN_PURGE_EXTERNAL', False)
 # changelist — or set the X-Snapadmin-Demo-Tenant header on an API request.
 SNAPADMIN_TENANT_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant'
 SNAPADMIN_TENANT_USER_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant_for_user'
+# Whether a user may hold an API token bound to a tenant (default None: such tokens are refused).
+SNAPADMIN_TOKEN_TENANT_RESOLVER = 'demo.core.tenancy.resolve_demo_token_tenant'
 # SNAPADMIN_TENANT_MODEL = "app_label.ModelName"  # default None: snapadmin.W040 off; the demo has no tenant model
 # Hand the bound tenant to PostgreSQL for row-level-security policies (default None).
 # SNAPADMIN_TENANT_BIND_HOOK = 'demo.core.tenancy.bind_demo_tenant_to_database'
@@ -606,6 +608,9 @@ SNAPADMIN_LOGIN_GUARD_ADMIN = env_bool('SNAPADMIN_LOGIN_GUARD_ADMIN', False)
 # Behind a reverse proxy, name the client address the trusted proxy added (default
 # None: REMOTE_ADDR). See the documentation, #login-guard.
 # SNAPADMIN_CLIENT_IP_RESOLVER = 'myproject.net.client_ip'
+
+# Name of this installation in alert subjects, e.g. "prod-eu" (default ""). (snapadmin.alerts)
+SNAPADMIN_ALERT_SOURCE_NAME = os.getenv('SNAPADMIN_ALERT_SOURCE_NAME', '')
 
 # Dead man's switch: ping an external monitor which alarms when the pings stop.
 # Empty URL = off. A maximum backup age (hours) withholds the ping when backups

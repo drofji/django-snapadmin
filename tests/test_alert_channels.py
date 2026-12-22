@@ -212,10 +212,12 @@ class TestMaskWebhookUrl:
 class TestPayloads:
     def test_slack_uses_mrkdwn_bold(self):
         payload = SlackChannel(url=SLACK_URL).payload(_alert())
+        body = "3 errors in 15 min (threshold 3).\n• 3× ValueError — GET /api/x/"
         assert payload == {
-            "text": "*[SnapAdmin] 3 server errors*\n"
-                    "3 errors in 15 min (threshold 3).\n"
-                    "• 3× ValueError — GET /api/x/"
+            "text": "*[SnapAdmin] 3 server errors*",
+            "attachments": [
+                {"color": "#d93025", "fallback": body, "text": body, "mrkdwn_in": ["text"]}
+            ],
         }
 
     def test_discord_uses_markdown_bold_in_content(self):
@@ -495,7 +497,7 @@ class TestSpikeAlertChannels:
             SLACK_URL, f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
         ]
         assert "3 server errors" in posted[0]["payload"]["text"]
-        assert "3× ValueError" in posted[0]["payload"]["text"]
+        assert "3× ValueError" in posted[0]["payload"]["attachments"][0]["text"]
 
     @override_settings(SNAPADMIN_ERROR_ALERT_THRESHOLD=3, SNAPADMIN_ERROR_ALERT_EMAILS=RECIPIENTS,
                        SNAPADMIN_ALERT_WEBHOOKS=[SLACK])
@@ -628,7 +630,7 @@ class TestHealthAlertChannels:
         assert summary["channels"] == "email,slack"
         text = posted[0]["payload"]["text"]
         assert "Health alert" in text
-        assert "Database: connection refused" in text
+        assert "Database: connection refused" in posted[0]["payload"]["attachments"][0]["text"]
 
     @override_settings(SNAPADMIN_HEALTH_ALERT_EMAILS=[], SNAPADMIN_ERROR_ALERT_EMAILS=[],
                        SNAPADMIN_ALERT_WEBHOOKS=[TELEGRAM])

@@ -12,6 +12,8 @@ the `0.x` beta series.
 
 ## Unreleased
 
+Upgrading: run `migrate` (`snapadmin.0009` adds three columns).
+
 ### Breaking
 - `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
   read-only-for-you fields are read-only, a subject request fails on an unreadable column. Grant the
@@ -45,8 +47,15 @@ the `0.x` beta series.
 - `snapadmin_reindex --model` without a mirror says "has no Elasticsearch mirror".
 - `--health-check` and health alerts list a new `celery_workers` probe (off by default, never fails then).
 - The `celery` section's `error` and third-party alert-delivery errors carry the exception type only.
+- Slack alerts: `text` holds only the title; summary and lines are in one attachment. Update anything that
+  reads the alert body from `text`.
 
 ### Added
+- API tokens can be bound to one tenant: `APIToken.tenant_id`, `SNAPADMIN_TOKEN_TENANT_RESOLVER`.
+- `admin_read_only` also takes a collection of `"add"`, `"change"`, `"delete"`; invalid is `snapadmin.E035`.
+- `limits.release()`, `limits.reset()`, `limits.login_unlock()` and `manage.py snapadmin_login_unlock`.
+- `SNAPADMIN_ALERT_SOURCE_NAME` names the installation in alerts.
+- `snapadmin_import --encoding` / `--delimiter`; `start_import(..., encoding=None, delimiter=None)`.
 - Opt-in generated admin for plain models: `@snap_model(admin_enabled=True)`, with the admin options as
   keywords; `snapadmin.W042` reports them without it.
 - With drf-spectacular installed, the OpenAPI schema declares the API token scheme
@@ -71,6 +80,11 @@ the `0.x` beta series.
   `SNAPADMIN_CLIENT_IP_RESOLVER`, `SNAPADMIN_LOGIN_GUARD_ADMIN` (`W044`, `W046`).
 - `SnapGuardedInlineMixin` and `W045` for inlines; `W025` also covers field guards.
 - `snapadmin_redact_history` cleans old admin history (dry run by default).
+
+### Changed
+- CSV import detects the delimiter from the header line (comma, semicolon, tab, pipe; comma wins), honours
+  `sep=` and reads UTF-16 with BOM. A comma-less header containing `;`, tab or `|` is now split.
+- Slack alerts are coloured by severity and escape `&`, `<`, `>` (see *Breaking*).
 
 ### Security
 - Field read guards now hold in the admin and exported columns; hand-written masked admins can no

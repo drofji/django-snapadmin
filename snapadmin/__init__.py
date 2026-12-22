@@ -159,13 +159,15 @@ APIs
         for per-tenant/per-token limits across several time windows at once
         plus a concurrency cap, and ``cooldown(key, seconds)`` for backing off
         after an upstream 429. No opinion about what ``key`` means, so it
-        guards an inbound endpoint and an outbound client call alike.
+        guards an inbound endpoint and an outbound client call alike. ``release``
+        and ``reset`` undo counting from another process.
     ``snapadmin.api.exports`` · ``snapadmin.exporting``
         Async row exports; pluggable sources via ``SNAPADMIN_EXPORT_SOURCES``.
     ``snapadmin.importing``
         CSV/NDJSON import — the write-side counterpart, mirroring the export
         job's architecture in reverse (``SnapImportJob``, chunked crash-safe
-        resume, an NDJSON report). Backs ``manage.py snapadmin_import``.
+        resume, an NDJSON report). Backs ``manage.py snapadmin_import``. CSV
+        ``encoding``/``delimiter`` are optional; decimal commas are not converted.
     ``snapadmin.api.users`` · ``snapadmin.api.health`` · ``snapadmin.api.reindex``
     ``snapadmin.api.offline``
         Optional endpoints, each behind its own setting.
@@ -218,6 +220,7 @@ Operations
         owns the delivery side: email plus Slack / Discord / Teams / Telegram /
         JSON webhooks (``SNAPADMIN_ALERT_WEBHOOKS``), posted with the standard
         library, failing soft so one dead channel never blocks the others.
+        ``SNAPADMIN_ALERT_SOURCE_NAME`` names the installation in alerts.
     ``snapadmin.middleware``
         ``SnapErrorMonitorMiddleware`` — add it to ``MIDDLEWARE`` to feed
         unhandled request exceptions into ``snapadmin.monitoring``.
@@ -285,7 +288,9 @@ Operations
         explicit, audited bypass, reserved for background code whose job is
         inherently cross-tenant (the retention purge, the Elasticsearch
         reindex). ``SNAPADMIN_TENANT_BIND_HOOK`` hands the bound tenant to the
-        database, for row-level security. Isolation is *logical*, not physical — see ``SECURITY.md``.
+        database, for row-level security. An ``APIToken`` with a ``tenant_id`` works
+        in that tenant only (``SNAPADMIN_TOKEN_TENANT_RESOLVER``); a project's own
+        DRF views need ``SnapTenantRebindMixin`` for it. Isolation is *logical*, not physical — see ``SECURITY.md``.
     ``snapadmin.conf``
         The single accessor for every ``SNAPADMIN_*`` setting:
         ``get_setting(name, default)`` resolves an explicit Django setting,
@@ -303,7 +308,7 @@ Operations
         ``"full"`` and an unset profile are no longer the same thing.
     ``snapadmin.checks``
         Django system checks — warnings ``snapadmin.W001``…``W046``, errors
-        ``snapadmin.E001``…``E034`` and infos ``I001``…``I003`` catch
+        ``snapadmin.E001``…``E035`` and infos ``I001``…``I003`` catch
         misconfiguration at startup, so read
         them before debugging behaviour. The masking checks are *errors* because
         a mistyped rule fails open: it masks nothing and says nothing.
@@ -341,8 +346,10 @@ Operations
         ``W015`` catches a registered model whose generated admin form would
         render with no fields at all (no ``show_in_form=True`` anywhere),
         whatever the cause — see ``SNAPADMIN_SHOW_IN_FORM_DEFAULT`` below; a
-        model declaring ``admin_read_only = True`` (a view-only admin that shows
-        every field) is skipped.
+        model whose ``admin_read_only`` blocks both add and change (a view-only
+        admin that shows every field) is skipped. ``admin_read_only`` is a bool
+        or a collection of ``"add"``, ``"change"``, ``"delete"``; anything else
+        is ``E035``.
         ``E009`` catches a **declared but unenforceable** ``tenant_scoped``
         (``snapadmin.tenancy``): the resolved tenant field does not exist on
         the model, or the model was registered via ``@snap_model`` rather
@@ -410,7 +417,10 @@ Management commands
     ``snapadmin_db_backup``, ``snapadmin_purge_expired_data``, ``snapadmin_send_error_digest``,
     ``snapadmin_restore``, ``snapadmin_rollback``, ``snapadmin_subject_request``,
     ``snapadmin_encryption_key``, ``snapadmin_encrypt_fields``, ``snap_migrate``,
-    ``snapadmin_age_keygen``, ``snapadmin_redact_history``.
+    ``snapadmin_age_keygen``, ``snapadmin_redact_history``,
+    ``snapadmin_login_unlock``.
+    ``snapadmin_login_unlock`` clears an account's failed-login counters
+    (``limits.login_unlock``).
     ``snapadmin_redact_history`` removes hidden values from old admin history
     (dry run unless ``--confirm``).
     ``snapadmin_restore``/``snapadmin_rollback`` are dry-run by

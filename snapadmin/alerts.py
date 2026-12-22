@@ -41,6 +41,7 @@ the credential. They are never logged, never rendered and never reported by
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -72,6 +73,28 @@ DEFAULT_WEBHOOK_TIMEOUT_SECONDS = 5.0
 TELEGRAM_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 
 USER_AGENT = "django-snapadmin"
+
+#: Longest ``SNAPADMIN_ALERT_SOURCE_NAME`` that is used.
+SOURCE_NAME_MAX_LENGTH = 64
+
+
+def source_name() -> str:
+    """``SNAPADMIN_ALERT_SOURCE_NAME``, safe to put in a mail header.
+
+    Line breaks and runs of whitespace become one space, other control and
+    format characters are dropped. ``""`` when unset or not a string.
+    """
+    value = get_setting("SNAPADMIN_ALERT_SOURCE_NAME", "")
+    if not isinstance(value, str):
+        return ""
+    printable = "".join(c for c in " ".join(value.split()) if unicodedata.category(c)[0] != "C")
+    return printable[:SOURCE_NAME_MAX_LENGTH].strip()
+
+
+def with_source_name(subject: str) -> str:
+    """``subject`` behind the SnapAdmin prefix, naming the source when one is set."""
+    name = source_name()
+    return f"[SnapAdmin · {name}] {subject}" if name else f"[SnapAdmin] {subject}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -239,18 +262,32 @@ class SlackChannel(WebhookChannel):
     max_body_length: ClassVar[int | None] = 3000
 
     def body(self, alert: Alert) -> str:
-        # Slack renders "mrkdwn": single asterisks are bold.
+        """Summary and detail lines; the subject travels in ``text``."""
         text = "\n".join(
             [
-                f"*{alert.subject}*",
                 *([alert.summary] if alert.summary else []),
                 *(f"• {line}" for line in alert.lines),
             ]
         )
-        return _truncate(text, self.max_body_length)
+        return _slack_escape(_truncate(text, self.max_body_length))
 
     def payload(self, alert: Alert) -> dict[str, Any]:
-        return {"text": self.body(alert)}
+        # Slack shows ``text`` and every attachment, so each part appears once:
+        # the subject (also the notification text) above the coloured body.
+        # "mrkdwn": single asterisks are bold.
+        payload: dict[str, Any] = {"text": f"*{_slack_escape(alert.subject)}*"}
+        body = self.body(alert)
+        if body:
+            colors = TeamsChannel.THEME_COLORS
+            payload["attachments"] = [
+                {
+                    "color": "#" + colors.get(alert.severity, colors["error"]),
+                    "fallback": body,
+                    "text": body,
+                    "mrkdwn_in": ["text"],
+                }
+            ]
+        return payload
 
 
 class DiscordChannel(WebhookChannel):
@@ -349,7 +386,9 @@ class JsonWebhookChannel(WebhookChannel):
     name: ClassVar[str] = "json"
 
     def payload(self, alert: Alert) -> dict[str, Any]:
+        name = source_name()
         return {
+            **({"source_name": name} if name else {}),
             "source": "django-snapadmin",
             "kind": alert.kind,
             "severity": alert.severity,
@@ -369,6 +408,11 @@ WEBHOOK_CHANNEL_TYPES: dict[str, type[WebhookChannel]] = {
     "json": JsonWebhookChannel,
     "webhook": JsonWebhookChannel,
 }
+
+
+def _slack_escape(text: str) -> str:
+    """Escape the three characters Slack reads as markup control characters."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _truncate(text: str, limit: int | None) -> str:

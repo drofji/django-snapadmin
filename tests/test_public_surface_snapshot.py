@@ -126,6 +126,8 @@ SNAPSHOT: dict[str, list[str]] = {
         "post_json",
         "release_cooldown",
         "send_email_alert",
+        "source_name",
+        "with_source_name",
     ],
     "snapadmin.audit": [
         "audit_enabled",
@@ -194,6 +196,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "check_plain_model_retention",
         "check_plain_model_admin_keywords",
         "check_startup_report_setting",
+        "check_admin_read_only",
         # 0.1.0b11 (#EXT3f): unusable setting values (E029) and the quiet cases (W028–W030).
         "check_setting_values",
         "check_throttle_rates",
@@ -381,7 +384,10 @@ SNAPSHOT: dict[str, list[str]] = {
         "cooldown",
         "in_cooldown",
         "login_guard",
+        "login_unlock",
+        "release",
         "reserve",
+        "reset",
     ],
     "snapadmin.logging_config": [
         "ColourConsoleRenderer",
@@ -545,6 +551,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "is_tenant_scoped",
         "resolve_tenant_for_request",
         "resolve_tenant_for_user",
+        "resolve_token_tenant",
         "scope_queryset",
         "tenant_context_bound",
         "tenant_field",

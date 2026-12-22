@@ -293,6 +293,13 @@ class SnapImportJob(SnapJobBase):
             "Explicit CSV/JSON header -> field name overrides; header-name matching fills the rest."
         ),
     )
+    # How to read a CSV file, kept on the job so that a resumed run reads it the same way.
+    csv_encoding = models.CharField(
+        max_length=32, blank=True, default="", verbose_name=_("CSV Encoding")
+    )
+    csv_delimiter = models.CharField(
+        max_length=1, blank=True, default="", verbose_name=_("CSV Delimiter")
+    )
     # A field name or list of field names; blank resolves the default at run time
     # (the model's first unique=True field, or the pk if the file carries it).
     natural_key = models.JSONField(

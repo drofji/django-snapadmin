@@ -803,6 +803,18 @@ msgstr "Le backend de stockage est indisponible."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Trop de tentatives de connexion échouées. Veuillez réessayer plus tard."
 
+msgid "CSV Encoding"
+msgstr "Encodage CSV"
+
+msgid "CSV Delimiter"
+msgstr "Séparateur CSV"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "Le seul locataire dans lequel ce jeton fonctionne. Vide : le locataire est déterminé à partir de la requête, comme pour une connexion."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Ce locataire n'est pas accessible au propriétaire du jeton."
+
 #~ msgid "English"
 #~ msgstr "Anglais"
 

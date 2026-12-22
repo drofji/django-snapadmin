@@ -13,6 +13,7 @@ auto-generated per-model ``ModelAdmin`` is built by ``register_admin`` /
 classes those build on.
 """
 
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
@@ -28,6 +29,7 @@ from django.utils.translation import gettext_lazy as _
 from snapadmin import audit
 from snapadmin.masking import _HiddenFieldsAdminMixin
 from snapadmin.models import APIToken, ErrorEvent, SnapadminAuditLog
+from snapadmin.tenancy import resolve_token_tenant
 from snapadmin.unfold_compat import detect_unfold
 from snapadmin.widgets import SmartModelSelectorWidget
 
@@ -92,10 +94,27 @@ class SnapStackedInline(SnapGuardedInlineMixin, StackedInline):
     extra = 1
 
 
+class _APITokenAdminForm(forms.ModelForm):
+    """Refuses a tenant the chosen owner may not work in."""
+
+    def clean(self):
+        data = super().clean()
+        tenant_id = data.get("tenant_id")
+        owner = data.get("user")
+        # A disabled token grants nothing, so it can be saved (and so switched off)
+        # after its owner has left the tenant; enabling it checks again.
+        if tenant_id and owner is not None and data.get("is_active"):
+            if resolve_token_tenant(owner, tenant_id) is None:
+                self.add_error("tenant_id", _("This tenant is not available to the token's owner."))
+        return data
+
+
 class APITokenAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     """
     Admin interface for managing API tokens using Unfold.
     """
+
+    form = _APITokenAdminForm
 
     list_display = [
         "token_name",
@@ -110,6 +129,7 @@ class APITokenAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     list_filter = [
         ("is_active", ChoicesDropdownFilter),
         ("user", RelatedDropdownFilter),
+        "tenant_id",
     ]
     search_fields = ["token_name", f"user__{get_user_model().USERNAME_FIELD}"]
     readonly_fields = ["full_key", "created_at", "last_used_at"]
@@ -128,7 +148,13 @@ class APITokenAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
         (
             _("Access Control"),
             {
-                "fields": ["is_active", "expiration_date", "allowed_models", "allowed_scopes"],
+                "fields": [
+                    "is_active",
+                    "expiration_date",
+                    "allowed_models",
+                    "allowed_scopes",
+                    "tenant_id",
+                ],
             },
         ),
         (

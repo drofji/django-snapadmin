@@ -28,7 +28,7 @@ from django.apps import apps
 from django.conf import settings
 from django.db.models import Model
 
-from snapadmin.admin_gen import _admin_option
+from snapadmin.admin_gen import _is_admin_restricted
 from snapadmin.conf import (
     _THROTTLE_SETTINGS,
     _resolve_throttle_rate,
@@ -403,7 +403,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         _resolve_throttle_rate(name, drf_rates) is not None for name in _THROTTLE_SETTINGS
     )
     read_only = sum(1 for m in models if get_model_meta(m, "api_read_only", False))
-    read_only_admins = sum(1 for m in models if _admin_option(m, "admin_read_only"))
+    read_only_admins = sum(1 for m in models if _is_admin_restricted(m))
     custom_background = sum(1 for m in models if _overrides_background_context(m))
     # api_full_clean (#EXT1k) — "on" means at least one registered model runs its
     # own clean() on the API write path. Worth surfacing because the alternative

@@ -788,6 +788,18 @@ msgstr "Zaplecze magazynu danych jest niedostępne."
 msgid "Too many failed login attempts. Please try again later."
 msgstr "Zbyt wiele nieudanych prób logowania. Spróbuj ponownie później."
 
+msgid "CSV Encoding"
+msgstr "Kodowanie CSV"
+
+msgid "CSV Delimiter"
+msgstr "Separator CSV"
+
+msgid "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+msgstr "Jedyny najemca, w którym działa ten token. Puste: najemca jest ustalany na podstawie żądania, tak jak przy logowaniu."
+
+msgid "This tenant is not available to the token's owner."
+msgstr "Ten najemca nie jest dostępny dla właściciela tokenu."
+
 #~ msgid "English"
 #~ msgstr "Angielski"
 

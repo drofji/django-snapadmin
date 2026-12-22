@@ -54,6 +54,13 @@ def resolve_demo_tenant_for_user(user: Any) -> str | None:
     return _tenant_from_email(getattr(user, "email", None))
 
 
+def resolve_demo_token_tenant(user: Any, tenant_id: str) -> str | None:
+    """``SNAPADMIN_TOKEN_TENANT_RESOLVER`` — whether ``user`` may hold a token bound
+    to ``tenant_id``. Demo membership is the email domain, nothing else.
+    """
+    return tenant_id if resolve_demo_tenant_for_user(user) == tenant_id else None
+
+
 def bind_demo_tenant_to_database(tenant: Any, connection: Any) -> None:
     """``SNAPADMIN_TENANT_BIND_HOOK`` — hand the bound tenant to PostgreSQL, so a
     row-level-security policy can enforce it too. Off by default in the demo: it

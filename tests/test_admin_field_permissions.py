@@ -312,20 +312,20 @@ class TestHistory:
     def test_audit_log_diff_and_timeline(self, clerk, boss, row):
         entry = SnapadminAuditLog.objects.create(
             action="update", app_label="demo", model="legacystocklevel", object_id=str(row.pk),
-            changes={"reorder_cost": {"old": "77", "new": "78"}, "sku": {"old": "a", "new": "A-1"}},
+            changes={"reorder_cost": {"old": "old-cost", "new": "new-cost"}, "sku": {"old": "a", "new": "A-1"}},
         )
         model_admin = admin.site.get_model_admin(SnapadminAuditLog)
         for viewer, shown in ((clerk, False), (boss, True)):
             found = model_admin.get_object(_request(viewer), str(entry.pk))
             for diff in (model_admin.changes_diff(found), model_admin.masked_changes(found)):
-                assert ("78" in diff) is shown
+                assert ("new-cost" in diff) is shown
                 assert "A-1" in diff
             timeline = model_admin.timeline_view(
                 _request(viewer), "demo", "legacystocklevel", str(row.pk)
             )
-            assert ("78" in timeline.render().content.decode()) is shown
+            assert ("new-cost" in timeline.render().content.decode()) is shown
         # With no viewer in hand a guarded field is left out.
-        assert "78" not in model_admin.changes_diff(entry)
+        assert "new-cost" not in model_admin.changes_diff(entry)
 
     def test_audit_log_of_an_unknown_model_is_left_alone(self, boss):
         model_admin = admin.site.get_model_admin(SnapadminAuditLog)

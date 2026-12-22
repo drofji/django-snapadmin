@@ -22,6 +22,7 @@ from snapadmin.masking import (
 )
 from snapadmin.models import APIToken
 from snapadmin.registry import get_model_meta
+from snapadmin.tenancy import _bound_api_token, resolve_token_tenant
 
 
 def _bound_model(serializer: object) -> type | None:
@@ -262,13 +263,14 @@ class APITokenSerializer(serializers.ModelSerializer):
             "expiration_date",
             "allowed_models",
             "allowed_scopes",
+            "tenant_id",
             "is_active",
             "is_expired",
             "is_valid",
             "created_at",
             "last_used_at",
         ]
-        read_only_fields = ["token_prefix", "created_at", "last_used_at"]
+        read_only_fields = ["token_prefix", "tenant_id", "created_at", "last_used_at"]
 
 
 class APITokenRenameSerializer(serializers.ModelSerializer):
@@ -302,10 +304,26 @@ class APITokenCreateSerializer(serializers.ModelSerializer):
         allow_null=True,
         write_only=True,
     )
+    tenant_id = serializers.CharField(required=False, allow_blank=True, max_length=64)
 
     class Meta:
         model = APIToken
-        fields = ["token_name", "allowed_models", "allowed_scopes", "expires_in_days"]
+        fields = ["token_name", "allowed_models", "allowed_scopes", "expires_in_days", "tenant_id"]
+
+    #: One text for an unknown tenant and a forbidden one, so neither can be probed.
+    tenant_refused = "This tenant is not available for your token."
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        request = self.context["request"]
+        caller = _bound_api_token(request)
+        if caller is not None:
+            # A tenant-bound token only hands its own tenant down.
+            if attrs.setdefault("tenant_id", caller.tenant_id) != caller.tenant_id:
+                raise serializers.ValidationError({"tenant_id": self.tenant_refused})
+        elif attrs.get("tenant_id"):
+            if resolve_token_tenant(request.user, attrs["tenant_id"]) is None:
+                raise serializers.ValidationError({"tenant_id": self.tenant_refused})
+        return attrs
 
     def create(self, validated_data):
         expires_in_days = validated_data.pop("expires_in_days", None)
@@ -316,6 +334,7 @@ class APITokenCreateSerializer(serializers.ModelSerializer):
             allowed_models=validated_data.get("allowed_models", []),
             allowed_scopes=validated_data.get("allowed_scopes", []),
             expires_in_days=expires_in_days,
+            tenant_id=validated_data.get("tenant_id", ""),
         )
 
 

@@ -55,6 +55,18 @@ class Command(BaseCommand):
             "(.csv -> csv; .json/.ndjson/.jsonl -> json).",
         )
         parser.add_argument(
+            "--encoding",
+            default=None,
+            help="CSV only: text encoding, e.g. cp1252. Default: UTF-8, or UTF-16 when the "
+            "file has its BOM; nothing else is guessed.",
+        )
+        parser.add_argument(
+            "--delimiter",
+            default=None,
+            help="CSV only: field delimiter, 'tab' for a tab. Default: detected from the "
+            "header line (comma, semicolon, tab or pipe). Decimal commas are not converted.",
+        )
+        parser.add_argument(
             "--map",
             default=None,
             help='Explicit header -> field-name overrides, as JSON: \'{"CSV Header": "field_name"}\'. '
@@ -190,6 +202,8 @@ class Command(BaseCommand):
                 tenant=options["tenant"],
                 requested_by=requested_by,
                 resume=options["resume"],
+                encoding=options["encoding"],
+                delimiter=options["delimiter"],
             )
         except (SnapImportError, OSError) as exc:
             raise CommandError(str(exc)) from exc
@@ -204,6 +218,10 @@ class Command(BaseCommand):
             chunk_size=options["chunk_size"],
             on_progress=_progress,
         )
+
+        if job.csv_delimiter:
+            shown = "tab" if job.csv_delimiter == "\t" else repr(job.csv_delimiter)
+            self.stdout.write(f"CSV read as {job.csv_encoding}, delimiter {shown}")
 
         report_path = f"{export_dir()}/{job.report_file_name}" if job.report_file_name else None
         self._report(summary, report_path)

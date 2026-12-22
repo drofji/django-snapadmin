@@ -149,8 +149,8 @@ def send_health_alert(*, force: bool = False) -> dict:
 
     alert = alerts.Alert(
         kind=alerts.ALERT_KIND_HEALTH,
-        subject=(
-            f"[SnapAdmin] Health alert — {len(failing)} subsystem"
+        subject=alerts.with_source_name(
+            f"Health alert — {len(failing)} subsystem"
             f"{'' if len(failing) == 1 else 's'} down: {', '.join(failing_names)}"
         ),
         summary=f"{len(failing)} of {checked} probe(s) failing.",

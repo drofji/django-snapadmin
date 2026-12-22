@@ -38,7 +38,12 @@ from snapadmin.exporting import (
 from snapadmin.masking import _hidden_fields
 from snapadmin.models import APIToken, SnapExportJob
 from snapadmin.registry import is_registered
-from snapadmin.tenancy import ALL_TENANTS, get_current_tenant, is_tenant_scoped
+from snapadmin.tenancy import (
+    ALL_TENANTS,
+    _bound_api_token,
+    get_current_tenant,
+    is_tenant_scoped,
+)
 
 #: JSON-compatible scalar/collection values a filter value may hold.
 FilterValue = str | int | float | bool | list[object] | None
@@ -288,6 +293,10 @@ class ExportJobViewSet(
         qs = SnapExportJob.objects.all()
         if not self.request.user.is_superuser:
             qs = qs.filter(requested_by=self.request.user)
+        if _bound_api_token(self.request) is not None:
+            # A tenant-bound token never reaches another tenant's job or file, not
+            # even its owner's. A blank job is of a model without tenants.
+            qs = qs.filter(tenant_id__in=["", str(get_current_tenant())])
         return qs
 
     def get_serializer_class(self):

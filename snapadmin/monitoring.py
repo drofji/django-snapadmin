@@ -187,8 +187,8 @@ def maybe_send_spike_alert(*, config: ErrorMonitorConfig | None = None) -> bool:
     groups, hidden_groups, hidden_events = group_events(recent, max_groups=config.digest_max_groups)
     alert = alerts.Alert(
         kind=alerts.ALERT_KIND_ERROR_SPIKE,
-        subject=(
-            f"[SnapAdmin] {count} server errors in the last {config.alert_window_minutes} minutes"
+        subject=alerts.with_source_name(
+            f"{count} server errors in the last {config.alert_window_minutes} minutes"
         ),
         summary=(
             f"{count} errors in {config.alert_window_minutes} min "
@@ -319,8 +319,8 @@ def send_error_digest(*, hours: int = 24) -> dict:
 
     alert = alerts.Alert(
         kind=alerts.ALERT_KIND_ERROR_DIGEST,
-        subject=(
-            f"[SnapAdmin] Error digest — {total} errors in {len(groups)} groups (last {hours}h)"
+        subject=alerts.with_source_name(
+            f"Error digest — {total} errors in {len(groups)} groups (last {hours}h)"
         ),
         summary=f"{total} errors in {len(groups)} group(s) over the last {hours}h.",
         lines=group_lines(groups, hidden_groups=hidden_groups, hidden_events=hidden_events),

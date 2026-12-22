@@ -6,7 +6,7 @@ Core module for SnapAdmin — an auto-registration layer on top of Django's buil
 import hashlib
 import secrets
 import string
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import timedelta
 from enum import Enum
@@ -194,6 +194,15 @@ class APIToken(models.Model):
             "Free-form strings a project's own views may check with token_has_scope() — SnapAdmin stores and exposes them, the meaning is the project's. Empty denies every scope check (fail-closed), unlike an empty Allowed Models."
         ),
     )
+    tenant_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name=_("Tenant"),
+        help_text=_(
+            "The one tenant this token works in. Blank: the tenant is resolved from the request, as for a login."
+        ),
+    )
     is_active = models.BooleanField(
         default=True,
         verbose_name=_("Is Active"),
@@ -301,6 +310,7 @@ class APIToken(models.Model):
         allowed_models: list[str] | None = None,
         allowed_scopes: list[str] | None = None,
         expires_in_days: int | None = None,
+        tenant_id: str = "",
     ) -> "APIToken":
         expiration_date = None
         if expires_in_days is not None:
@@ -311,6 +321,7 @@ class APIToken(models.Model):
             allowed_models=allowed_models or [],
             allowed_scopes=allowed_scopes or [],
             expiration_date=expiration_date,
+            tenant_id=tenant_id,
         )
 
 
@@ -1059,11 +1070,13 @@ class SnapModel(AdminGenMixin, EsMirrorMixin):
 
     admin_enabled = True
     # A model the admin only shows (#EXT3p) — rows the application writes, a log.
-    # The generated admin refuses add, change and delete for everyone (a mixin in
-    # admin_mixins may still grant one back), and its view page shows every field
-    # read-only when none carries show_in_form. snapadmin.W015 skips it. Admin
-    # only: the REST API has api_read_only for the same intent.
-    admin_read_only: bool = False
+    # True refuses add, change and delete for everyone; a collection of "add",
+    # "change", "delete" refuses those only (a mixin in admin_mixins may still
+    # grant one back). With "change" blocked the change page is read-only; with
+    # "add" blocked too it shows every field when none carries show_in_form, and
+    # snapadmin.W015 skips the model. An invalid value blocks all three
+    # (snapadmin.E035). Admin only: the REST API has api_read_only.
+    admin_read_only: bool | Collection[str] = False
 
     #: The ``purpose`` values :meth:`snap_background_context` is called with.
     BACKGROUND_PURPOSES: tuple[str, ...] = ("retention", "reindex", "subject_request")
@@ -1628,7 +1641,7 @@ def snap_model(
     data_retention_files: Sequence[str] | None = _UNSET,
     data_retention_date_field: str | None = _UNSET,
     admin_enabled: bool = _UNSET,
-    admin_read_only: bool = _UNSET,
+    admin_read_only: bool | Collection[str] = _UNSET,
     admin_list_display_pk: bool | None = _UNSET,
     admin_tabs: Sequence[Mapping[str, Any]] = _UNSET,
     snap_inlines: Sequence[type] = _UNSET,
@@ -1778,7 +1791,8 @@ def snap_model(
     :param admin_enabled: Generate the admin (default ``False`` for a plain
         model). The keywords below only take effect with it (``snapadmin.W042``)
         and default to the :class:`SnapModel` attribute of the same name:
-        ``admin_read_only``, ``admin_list_display_pk``, ``admin_tabs``,
+        ``admin_read_only`` (a bool, or a collection of ``"add"``, ``"change"``,
+        ``"delete"``), ``admin_list_display_pk``, ``admin_tabs``,
         ``snap_inlines``, ``admin_mixins``, ``js_admin_files``,
         ``css_admin_files``, ``compressed_fields``, ``warn_unsaved_form``,
         ``list_filter_submit``, ``list_per_page``, ``list_max_show_all``,
