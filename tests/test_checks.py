@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.test import override_settings
 
+from tests.module_patch import replaced_module
 from snapadmin import checks
 
 
@@ -352,11 +353,9 @@ class TestBackupAgeRecipients:
     def test_does_not_require_pyrage_or_age_binary(self):
         """The check validates shape only — it must work even with neither
         backend installed, since a project may intend to use just one."""
-        import sys
-        from unittest import mock
 
         with override_settings(SNAPADMIN_BACKUP_AGE_RECIPIENTS=["age1x"]):
-            with mock.patch.dict(sys.modules, {"pyrage": None}):
+            with replaced_module("pyrage"):
                 result = checks.check_backup_age_recipients(None)
         assert result == []  # "age1x" is a plausible shape, no import was needed to say so
 
@@ -1307,12 +1306,10 @@ class TestSnapActionReadOnlyConflict:
         # The REST API is enabled but snapadmin.api.views can't be imported
         # (DRF/drf-spectacular absent) — urls.py already raises a pointed
         # ImproperlyConfigured for that; this check has nothing to add.
-        import sys
-        from unittest import mock
 
         from demo.apps.shop.models import Order
         with patch.object(Order, "api_read_only", True):
-            with mock.patch.dict(sys.modules, {"snapadmin.api.views": None}):
+            with replaced_module("snapadmin.api.views"):
                 assert checks.check_snap_action_read_only_conflict(None) == []
 
     def test_full_crud_model_is_never_flagged(self):

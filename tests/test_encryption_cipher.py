@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import base64
 import re
-import sys
 from unittest import mock
 
 import pytest
@@ -34,6 +33,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from snapadmin.encryption import cipher as ciphermod
 from snapadmin.encryption import keys as keymod
+from tests.module_patch import replaced_module
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -77,7 +77,7 @@ def _no_ambient_keyset():
 class TestBackendLoading:
     def test_missing_cryptography_names_the_extra(self):
         ciphermod._load_cryptography.cache_clear()
-        with mock.patch.dict(sys.modules, {"cryptography.hazmat.primitives.ciphers.aead": None}):
+        with replaced_module("cryptography.hazmat.primitives.ciphers.aead"):
             with pytest.raises(ImproperlyConfigured) as exc:
                 ciphermod._load_cryptography()
         ciphermod._load_cryptography.cache_clear()

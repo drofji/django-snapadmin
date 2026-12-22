@@ -11,13 +11,12 @@ import io
 import os
 import shutil
 import subprocess
-import sys
-from unittest import mock
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
 from snapadmin import crypto
+from tests.module_patch import replaced_module
 
 AGE_INSTALLED = shutil.which("age") is not None
 requires_age_binary = pytest.mark.skipif(not AGE_INSTALLED, reason="`age` not on PATH")
@@ -61,7 +60,7 @@ class TestLoadPyrageCaching:
 
     def test_missing_pyrage_raises_improperly_configured(self):
         crypto._load_pyrage.cache_clear()
-        with mock.patch.dict(sys.modules, {"pyrage": None}):
+        with replaced_module("pyrage"):
             with pytest.raises(ImproperlyConfigured) as exc:
                 crypto._load_pyrage()
         crypto._load_pyrage.cache_clear()
@@ -76,7 +75,7 @@ class TestResolveBackend:
 
     def test_explicit_pyrage_missing_raises_naming_extra(self):
         crypto._load_pyrage.cache_clear()
-        with mock.patch.dict(sys.modules, {"pyrage": None}):
+        with replaced_module("pyrage"):
             with pytest.raises(ImproperlyConfigured, match="django-snapadmin\\[age\\]"):
                 crypto.resolve_backend("pyrage")
         crypto._load_pyrage.cache_clear()
@@ -95,13 +94,13 @@ class TestResolveBackend:
     @requires_age_binary
     def test_auto_falls_back_to_binary_when_pyrage_missing(self):
         crypto._load_pyrage.cache_clear()
-        with mock.patch.dict(sys.modules, {"pyrage": None}):
+        with replaced_module("pyrage"):
             assert crypto.resolve_backend("auto") == "binary"
         crypto._load_pyrage.cache_clear()
 
     def test_auto_raises_naming_both_when_neither_available(self):
         crypto._load_pyrage.cache_clear()
-        with mock.patch.dict(sys.modules, {"pyrage": None}):
+        with replaced_module("pyrage"):
             with pytest.raises(ImproperlyConfigured) as exc:
                 crypto.resolve_backend("auto", binary_path="/no/such/age/binary")
         crypto._load_pyrage.cache_clear()

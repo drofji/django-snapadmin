@@ -7,8 +7,6 @@ script that runs in an administrator's session. These tests pin down that the
 value is now sanitized on render, with an explicit ``safe_html=True`` opt-out
 for content the developer fully trusts.
 """
-import sys
-from unittest import mock
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
@@ -20,6 +18,7 @@ from django.utils.safestring import SafeString
 
 from snapadmin.fields import SnapRichTextField, SnapTextField, snap_field
 from snapadmin.sanitize import _load_nh3, sanitize_html
+from tests.module_patch import replaced_module
 
 XSS = '<img src=x onerror="alert(1)"><script>alert(2)</script><b>ok</b>'
 
@@ -257,8 +256,6 @@ class TestWysiwygWidgetOptional:
         assert type(widget).__name__ == "CKEditor5Widget"
 
     def test_raises_actionable_error_when_ckeditor_missing(self):
-        import sys
-        from unittest import mock
         from django.core.exceptions import ImproperlyConfigured
 
         from snapadmin.models import _wysiwyg_widget
@@ -266,7 +263,7 @@ class TestWysiwygWidgetOptional:
         # Simulate django-ckeditor-5 not being installed: a None entry in
         # sys.modules makes `from django_ckeditor_5.widgets import ...` raise
         # ImportError, which the helper must translate into a clear config error.
-        with mock.patch.dict(sys.modules, {"django_ckeditor_5.widgets": None}):
+        with replaced_module("django_ckeditor_5.widgets"):
             with pytest.raises(ImproperlyConfigured) as exc:
                 _wysiwyg_widget()
         msg = str(exc.value)
@@ -293,7 +290,7 @@ class TestWysiwygWidgetOptional:
 def nh3_unavailable():
     """Simulate ``import nh3`` failing, without uninstalling the real package."""
     _load_nh3.cache_clear()
-    with mock.patch.dict(sys.modules, {"nh3": None}):
+    with replaced_module("nh3"):
         yield
     _load_nh3.cache_clear()
 
@@ -573,13 +570,13 @@ def fake_nh3():
         nonlocal patcher
         module = _FakeNh3(clean)
         _load_nh3.cache_clear()
-        patcher = mock.patch.dict(sys.modules, {"nh3": module})
-        patcher.start()
+        patcher = replaced_module("nh3", module)
+        patcher.__enter__()
         return module
 
     yield install
     if patcher is not None:
-        patcher.stop()
+        patcher.__exit__(None, None, None)
     _load_nh3.cache_clear()
 
 

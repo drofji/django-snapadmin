@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
 
 import pytest
 
@@ -347,3 +348,16 @@ def test_uses_an_empty_helper():
 
     def test_every_frozen_entry_carries_a_reason(self):
         assert all(reason.strip() for reason in ASSERTION_FREE_TESTS.values())
+
+
+def test_no_test_restores_the_whole_module_table():
+    """``patch.dict(sys.modules, ...)`` also drops modules first imported inside the
+    block, which breaks an unrelated later test under some random orders."""
+    offenders = [
+        path.name
+        for path in pathlib.Path(__file__).parent.rglob("*.py")
+        if path.name != "module_patch.py"
+        and re.search(r"patch\.dict\(\s*[\"']?_?sys\.modules", path.read_text(encoding="utf-8"))
+        and path != pathlib.Path(__file__)
+    ]
+    assert offenders == [], "review: use tests.module_patch.replaced_module() instead"

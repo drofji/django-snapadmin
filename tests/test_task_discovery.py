@@ -8,10 +8,9 @@ errors. The tasks now live in ``snapadmin/tasks.py`` (autodiscoverable) under th
 ``snapadmin.*`` namespace, and the async-export endpoint fails with an
 actionable 503 instead of a raw 500 when Celery is not installed.
 """
-import sys
-from unittest.mock import patch
 
 import pytest
+from tests.module_patch import replaced_module
 
 
 class TestTaskModuleIsDiscoverable:
@@ -67,7 +66,7 @@ class TestExportEndpointWithoutCelery:
         # Simulate Celery not being importable: setting the module to None in
         # sys.modules makes ``from snapadmin.tasks import run_export`` raise
         # ImportError, exactly as a project without the celery extra would.
-        with patch.dict(sys.modules, {"snapadmin.tasks": None}):
+        with replaced_module("snapadmin.tasks"):
             r = auth_client.post(
                 "/api/exports/",
                 {"app_label": "demo", "model": "Product", "export_format": "csv"},

@@ -7,12 +7,12 @@ Off by default (SNAPADMIN_REINDEX_API_ENABLED), staff-only (IsAdminUser),
 synchronous unless SNAPADMIN_REINDEX_API_ASYNC offloads to Celery.
 """
 
-import sys
 from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
 from rest_framework.test import APIClient
+from tests.module_patch import replaced_module
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ class TestReindexApiDispatch:
     def test_async_without_celery_returns_503(self, admin_client):
         # Make ``from snapadmin.tasks import run_es_reindex`` raise ImportError,
         # exactly as a project without the celery extra would.
-        with patch.dict(sys.modules, {"snapadmin.tasks": None}):
+        with replaced_module("snapadmin.tasks"):
             r = admin_client.post("/api/es/reindex/")
         assert r.status_code == 503
         assert "celery" in r.json()["detail"].lower()

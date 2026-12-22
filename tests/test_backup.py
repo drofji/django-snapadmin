@@ -9,7 +9,6 @@ import gzip
 import json
 import posixpath
 import shutil
-import sys
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -48,6 +47,7 @@ from snapadmin.backup import (
     store_s3,
     write_manifest,
 )
+from tests.module_patch import replaced_module
 
 AGE_INSTALLED = shutil.which("age") is not None
 
@@ -1441,7 +1441,7 @@ class TestLoadBoto3:
     def test_missing_dependency_raises_improperly_configured(self):
         backup_module._load_boto3.cache_clear()
         try:
-            with mock.patch.dict(sys.modules, {"boto3": None}):
+            with replaced_module("boto3"):
                 with pytest.raises(ImproperlyConfigured, match=r"\[s3\]"):
                     backup_module._load_boto3()
         finally:
@@ -1450,7 +1450,7 @@ class TestLoadBoto3:
     def test_present_returns_and_caches_the_module(self):
         backup_module._load_boto3.cache_clear()
         try:
-            with mock.patch.dict(sys.modules, {"boto3": FakeBoto3Module}):
+            with replaced_module("boto3", FakeBoto3Module):
                 first = backup_module._load_boto3()
                 second = backup_module._load_boto3()
             assert first is FakeBoto3Module
