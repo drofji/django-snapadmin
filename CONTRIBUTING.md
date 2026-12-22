@@ -1,7 +1,8 @@
 # Contributing to django-snapadmin
 
 Thanks for helping improve **django-snapadmin**! This guide covers the parts of the workflow
-that aren't obvious from the code.
+that aren't obvious from the code. [`AGENTS.md`](AGENTS.md) is the short version for AI coding
+agents; update it when the layout, a command or a rule it states changes.
 
 - **Package source:** the published package lives in [`snapadmin/`](snapadmin/). Everything
   else supports development and is **not** shipped to PyPI: the runnable demo project lives

@@ -475,7 +475,8 @@ PostgreSQL, Redis and Elasticsearch
 
 **Working with an AI assistant?** Two entry points ship for exactly that, both pinned by tests: the
 module map in the `snapadmin` package docstring (`help(snapadmin)` — no network needed) and
-[llms.txt](https://drofji.github.io/django-snapadmin/llms.txt).
+[llms.txt](https://drofji.github.io/django-snapadmin/llms.txt). An assistant changing this repository
+itself starts with [AGENTS.md](https://github.com/drofji/django-snapadmin/blob/main/AGENTS.md).
 
 # Security
 

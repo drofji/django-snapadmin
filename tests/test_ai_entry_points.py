@@ -304,3 +304,38 @@ class TestShippedPackageLinkHygiene:
             if _WRONG_REPO_LINK.search(path.read_text(encoding="utf-8", errors="ignore"))
         ]
         assert offenders == [], f"dead link to the wrong repo slug in: {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# AGENTS.md — for coding agents working in this repository
+# ---------------------------------------------------------------------------
+
+AGENTS = REPO_ROOT / "AGENTS.md"
+
+
+class TestAgentsMd:
+    def test_every_path_it_names_exists(self):
+        text = AGENTS.read_text(encoding="utf-8")
+        named = set(re.findall(r"`([\w./-]+/[\w./-]*|[\w-]+\.(?:md|toml|txt))`", text))
+        named |= set(re.findall(r"\]\((?!https?:)([^)#]+)", text))
+        named |= set(re.findall(r"(?:python|-r|--no-cov) ([\w./-]+\.(?:py|txt))", text))
+
+        assert {"CONTRIBUTING.md", "llms.txt", "scripts/gates.py", "tests/module_patch.py"} <= named
+        missing = sorted(path for path in named if not (REPO_ROOT / path).exists())
+        assert not missing, f"AGENTS.md names paths that do not exist: {missing}"
+
+    def test_carries_no_version(self):
+        """A version here would be one more place to forget at every release."""
+        assert not re.search(r"\b\d+\.\d+\.\d+", AGENTS.read_text(encoding="utf-8"))
+
+    def test_names_every_surface_a_visible_change_must_update(self):
+        text = AGENTS.read_text(encoding="utf-8").split("A user-visible change is done", 1)[1]
+        for surface in (
+            "docs/releases/Unreleased.txt", "CHANGELOG.md", "docs/index.html", "`llms.txt`",
+            "docs/llms.txt", "snapadmin/__init__.py", "demo/dist.env",
+        ):
+            assert surface in text, f"AGENTS.md no longer asks for {surface}"
+
+    @pytest.mark.parametrize("document", ["README.md", "CONTRIBUTING.md"])
+    def test_is_linked_from(self, document):
+        assert "AGENTS.md)" in (REPO_ROOT / document).read_text(encoding="utf-8")

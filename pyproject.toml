@@ -69,6 +69,7 @@ include = [
     { path = "docs/llms.txt", format = ["sdist"] },
     { path = "docs/upstream/*.txt", format = ["sdist"] },
     { path = "CONTRIBUTING.md", format = ["sdist"] },
+    { path = "AGENTS.md", format = ["sdist"] },
     { path = ".github/**/*.yml", format = ["sdist"] },
     # The mutation-testing runner the CI jobs and CONTRIBUTING.md both call.
     { path = "scripts/*.py", format = ["sdist"] },

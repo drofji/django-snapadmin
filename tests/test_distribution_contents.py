@@ -50,6 +50,7 @@ SDIST_ONLY = {
     "docs/llms.txt",
     "docs/upstream/*.txt",
     "CONTRIBUTING.md",
+    "AGENTS.md",
     ".github/**/*.yml",
 }
 
