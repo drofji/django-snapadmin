@@ -88,6 +88,7 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from snapadmin.conf import get_setting
+from snapadmin.es.errors import SnapEsUnavailable
 from snapadmin.exporting import export_dir, get_export_storage
 from snapadmin.logging_config import get_logger
 from snapadmin.masking import get_masked_fields, user_can_view_pii
@@ -460,7 +461,7 @@ def _process_row(
             return {"row": row_number, "action": "created", "pk": instance.pk, "errors": {}}
     except ValidationError as exc:
         return {"row": row_number, "action": "failed", "pk": None, "errors": _message_dict(exc)}
-    except (ValueError, TypeError, IntegrityError) as exc:
+    except (ValueError, TypeError, IntegrityError, SnapEsUnavailable) as exc:
         return {
             "row": row_number,
             "action": "failed",
@@ -614,16 +615,11 @@ class _ImportFailed(_ImportCounts):
 class _ImportJobSkipped(TypedDict):
     outcome: Literal["job_skipped"]
     job_skipped: Literal[True]
-    #: Kept for code written against the summary before ``outcome`` existed; in
-    #: every other shape ``skipped`` is a row count — the double meaning that made
-    #: ``snapadmin_import`` crash (#EXT3e). Read ``outcome`` instead.
-    skipped: Literal[True]
     reason: str
 
 
 #: What :func:`run_import_job` returns: one shape per ``outcome``. A caller
-#: branches on ``summary["outcome"]`` — never on ``skipped``, whose meaning depends
-#: on the shape.
+#: branches on ``summary["outcome"]``; ``skipped``, where present, is a row count.
 _ImportSummary = Union[_ImportFinished, _ImportCancelled, _ImportFailed, _ImportJobSkipped]
 
 
@@ -650,7 +646,6 @@ def run_import_job(
         return {
             "outcome": "job_skipped",
             "job_skipped": True,
-            "skipped": True,
             "reason": "already processing or finished",
         }
 

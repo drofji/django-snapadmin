@@ -683,7 +683,7 @@ snapadmin-init --json             # machine-readable, for your own tooling</code
     <tbody>
       <tr><td>App boots with <code>snapadmin</code> installed</td><td>The most basic proof the install is wired correctly</td><td><code>python manage.py check</code></td></tr>
       <tr><td>Models are registered</td><td>A model with no capabilities looks identical to a typo'd import — until you check</td><td><code>python manage.py snapadmin_info --section inventory</code> — lists every registered model, its door and its gaps</td></tr>
-      <tr><td>Is each model getting the capabilities you think it is?</td><td>A model registered with <code>@snap_model</code> gets no Elasticsearch mirroring, no retention purge and no generated admin — silently, unless you check</td><td><code>python manage.py snapadmin_info --section inventory</code> — each row shows <code>door</code> (<code>subclass</code>/<code>decorator</code>) and <code>inactive_capabilities</code></td></tr>
+      <tr><td>Is each model getting the capabilities you think it is?</td><td>A model registered with <code>@snap_model</code> gets no Elasticsearch mirroring, no generated admin and (without retention keywords) no retention purge — silently, unless you check</td><td><code>python manage.py snapadmin_info --section inventory</code> — each row shows <code>door</code> (<code>subclass</code>/<code>decorator</code>) and <code>inactive_capabilities</code></td></tr>
       <tr><td>No <code>snapadmin.E*</code> errors</td><td>Errors block startup in production (<code>DEBUG=False</code>); catch them locally first</td><td><code>python manage.py check</code> / <code>snapadmin_info --section checks</code></td></tr>
       <tr><td>Migrations applied</td><td>An unapplied migration is a production incident waiting to happen</td><td><code>python manage.py migrate --check</code> — exits non-zero without applying anything</td></tr>
       <tr><td>First <code>makemigrations</code> after adopting SnapAdmin is <code>AlterField</code>-only</td><td>Converting fields to <code>Snap*Field</code> changes every one's <code>deconstruct()</code> path — expect a migration of nothing but <code>AlterField</code> (a no-op on PostgreSQL/MySQL, a table rebuild on SQLite), not a sign something else changed</td><td><code>python manage.py makemigrations --check --dry-run</code>, then <code>sqlmigrate</code> the generated migration and confirm no column type/constraint actually changes — see the <a href="#migration-guides">migration guide</a></td></tr>
@@ -975,6 +975,7 @@ from snapadmin.fields import snap_field
     api_exclude_fields=["cost_price"],
     search_fields=["name"],      # a plain model's ?search= reads this, not field flags
     subject_path=None,
+    admin_enabled=True,          # opt in to the generated admin
 )
 class Product(models.Model):
     name = snap_field(models.CharField(max_length=200), searchable=True)
@@ -983,9 +984,9 @@ class Product(models.Model):
     </div>
   </div>
   <p>Both register the same model, with the same API write allowlist and the same REST search.
-  On the decorated side that search comes from <code>search_fields</code>: a plain model has no
-  generated admin, so its <code>searchable</code>/<code>filterable</code> flags reach no surface by
-  themselves (REST query filters are generated for every column either way). Neither needs a migration: the decorator adds no field or attribute, and
+  On the decorated side that search comes from <code>search_fields</code>: a plain model's
+  <code>searchable</code>/<code>filterable</code> flags reach only its opt-in generated admin
+  (REST query filters are generated for every column either way). Neither needs a migration: the decorator adds no field or attribute, and
   <code>snap_field()</code> sets its metadata after Django's <code>Field.__init__</code> has already
   recorded its constructor arguments.</p>
 
@@ -999,25 +1000,23 @@ class Product(models.Model):
     <tr><th>Capability</th><th>Subclassing <code>SnapModel</code></th><th><code>@snap_model</code> / <code>snap_field()</code></th></tr>
     <tr><td>REST + GraphQL + schema endpoint, API field/verb policy, filters, offline cache</td><td>✅</td><td>✅</td></tr>
     <tr><td>System checks + <code>snapadmin_info</code> inventory</td><td>✅</td><td>✅</td></tr>
-    <tr><td>Field flags — <code>searchable</code>, <code>filterable</code>, layout, wysiwyg sanitize-on-write, <code>required</code>, file-upload validators</td><td>✅</td><td>✅ every <code>Snap*Field</code> flag is settable through <code>snap_field()</code>; on a decorated plain model the admin-facing ones (<code>searchable</code>, <code>filterable</code>, layout) take effect only once a <code>ModelAdmin</code> or <code>search_fields</code> reads them</td></tr>
+    <tr><td>Field flags — <code>searchable</code>, <code>filterable</code>, layout, wysiwyg sanitize-on-write, <code>required</code>, file-upload validators</td><td>✅</td><td>✅ every <code>Snap*Field</code> flag is settable through <code>snap_field()</code>; on a decorated plain model the admin-facing ones (<code>searchable</code>, <code>filterable</code>, layout) take effect in the generated admin (<code>admin_enabled=True</code>)</td></tr>
     <tr><td>PII masking</td><td>✅</td><td>✅ settings-driven, keyed by model — identical on both routes</td></tr>
     <tr><td><strong>Backups</strong></td><td>✅</td><td>✅ <strong>identical on both routes</strong> — the backup layer dumps the whole database with no model gate at all</td></tr>
     <tr><td>Elasticsearch (<code>es_search()</code>, mirroring on save, <code>snapadmin_reindex</code>)</td><td>✅</td><td>❌ <strong>ES is not identical</strong> — no <code>EsManager</code> is attached; tracked as <a href="#rfc1g-gap">#RFC1g row 1</a>, retrofittable with an opt-in <code>EsMirrorMixin</code>, not yet shipped</td></tr>
-    <tr><td>GDPR retention purge (<code>purge_expired()</code>)</td><td>✅</td><td>❌ the purge task and command skip it; tracked as <a href="#rfc1g-gap">#RFC1g row 2</a>, not yet shipped</td></tr>
-    <tr><td>Generated admin (<code>register_all_admins()</code>)</td><td>✅</td><td>❌ register a <code>ModelAdmin</code> yourself; tracked as <a href="#rfc1g-gap">#RFC1g row 3</a>, not yet shipped</td></tr>
-    <tr><td><code>formatted_id</code>, audit/PII <code>save()</code> hooks, <code>admin_overrides</code></td><td>✅</td><td>❌ depend on the generated-admin gap above</td></tr>
+    <tr><td>GDPR retention purge (<code>purge_expired()</code>)</td><td>✅</td><td>✅ opt in with <code>data_retention_days</code> or <code>data_retention_date_field</code> — see <a href="#retention-plain">retention on a plain model</a></td></tr>
+    <tr><td>Generated admin (<code>register_all_admins()</code>), with PII masking, field guards and the audit trail</td><td>✅</td><td>✅ opt in with <code>admin_enabled=True</code> — see <a href="#plain-admin">the generated admin of a plain model</a></td></tr>
+    <tr><td><code>formatted_id</code> on the model, <code>admin_overrides</code></td><td>✅</td><td>❌ model-side hooks of <code>SnapModel</code>; write your own <code>ModelAdmin</code> to override</td></tr>
   </table>
 
   <details class="info" id="rfc1g-gap">
     <summary><span class="info-glyph">?</span> Why can't the decorator just attach these?</summary>
-    <p><code>SnapModel</code> gets ES mirroring, retention and the generated admin from its
-    <strong>base class</strong> — an attached manager, <code>Meta</code> hooks, <code>save()</code>
-    overrides. A decorator running after the class already exists has nothing to hook into the same
-    way; each row above needs its own retrofit (an opt-in mixin for ES, a shared classmethod for
-    retention, an admin-generation refactor), not a keyword. The design for all three is signed off
-    but none has shipped yet. That is also why the
-    decorator accepts no <code>es_*</code> or <code>data_retention_*</code> keywords: storing them
-    would promise machinery that never runs. Needing any ❌ row means subclassing
+    <p><code>SnapModel</code> gets ES mirroring from its <strong>base class</strong> — an attached
+    manager, <code>Meta</code> hooks, <code>save()</code> overrides. A decorator running after the
+    class already exists has nothing to hook into the same way, so it needs an opt-in mixin of its
+    own, which has not shipped yet. That is why the decorator accepts no <code>es_*</code> keywords:
+    storing them would promise machinery that never runs. The retention purge and the generated admin
+    need no base class and are opt-in keywords. Needing the ❌ Elasticsearch row means subclassing
     <code>SnapModel</code> — both routes end up in the same registry, so switching later changes
     nothing else.</p>
   </details>
@@ -1124,6 +1123,18 @@ class Product(models.Model):
       <tr><td><code>offline_mode</code></td><td>bool</td><td>Expose the model to the admin's offline cache</td></tr>
       <tr><td><code>offline_cache_limit</code></td><td>int</td><td>How many recent rows the offline cache prefetches</td></tr>
       <tr><td><code>search_fields</code></td><td>list[str]</td><td>Fields DRF's <code>?search=</code> matches against — a plain model has no <code>searchable=True</code> Snap fields to derive them from</td></tr>
+      <tr><td><code>admin_enabled</code></td><td>bool</td><td>Generate the admin (default <code>False</code> on a plain model). See <a href="#plain-admin">below</a></td></tr>
+      <tr><td><code>admin_read_only</code></td><td>bool</td><td>View-only generated admin (default <code>False</code>)</td></tr>
+      <tr><td><code>admin_list_display_pk</code></td><td>bool | None</td><td>Show the primary-key column (a plain model shows it by default)</td></tr>
+      <tr><td><code>admin_tabs</code>, <code>snap_inlines</code>, <code>admin_mixins</code></td><td>list</td><td>Unfold tabs, inlines and extra <code>ModelAdmin</code> base classes (default <code>[]</code>)</td></tr>
+      <tr><td><code>js_admin_files</code>, <code>css_admin_files</code></td><td>str | list[str]</td><td>Extra assets of the generated admin (default <code>[]</code>)</td></tr>
+      <tr><td><code>compressed_fields</code>, <code>warn_unsaved_form</code>, <code>list_filter_submit</code></td><td>bool</td><td>Unfold options (defaults <code>False</code>, <code>True</code>, <code>True</code>)</td></tr>
+      <tr><td><code>list_per_page</code>, <code>list_max_show_all</code></td><td>int</td><td>Changelist paging (defaults <code>100</code>, <code>200</code>)</td></tr>
+      <tr><td><code>show_full_result_count</code></td><td>bool</td><td>Run the unfiltered count too (default <code>True</code>)</td></tr>
+      <tr><td><code>data_retention_days</code></td><td>int | None</td><td><strong>Permanently deletes</strong> rows older than this; <code>0</code>/<code>None</code> disables the window. See <a href="#retention-plain">retention on a plain model</a></td></tr>
+      <tr><td><code>data_retention_field</code></td><td>str</td><td>Date/DateTimeField the age is measured on (default <code>"created_at"</code>)</td></tr>
+      <tr><td><code>data_retention_files</code></td><td>list[str] | None</td><td>FileFields whose stored files are deleted with the rows</td></tr>
+      <tr><td><code>data_retention_date_field</code></td><td>str | None</td><td>Each row's own deadline; rows past it are permanently deleted</td></tr>
     </table>
   </details>
 
@@ -1151,6 +1162,38 @@ class Product(models.Model):
     settings tier is what lets the decorator route inherit a project-wide posture instead of always
     falling to the hard-coded default — one more way the two doors converge.</p>
   </details>
+
+  <h3 id="plain-admin">The generated admin of a plain model</h3>
+  <p>A plain model never gets an admin on its own. Opt in with the keyword and call
+  <code>register_all_admins()</code> as for any <code>SnapModel</code>:</p>
+  <pre><code>@snap_model(subject_path=None, admin_enabled=True, list_per_page=50)
+class LegacyStock(models.Model):
+    ...</code></pre>
+  <ul>
+    <li>It has the same masking, field guards, audit trail, tenant stamping and theme as a
+    <code>SnapModel</code>'s admin, and no method is added to your model.</li>
+    <li><strong>Form:</strong> every editable field, without the tenant column. <strong>List:</strong>
+    the primary key and the first five simple columns — no relation, text, JSON, binary, file or
+    encrypted field. <strong>Search:</strong> the decorator's <code>search_fields</code>.
+    Relations use a plain select. A field wrapped in <code>snap_field()</code> (or a
+    <code>Snap*Field</code>) follows its flags, and <code>@snap_property</code> columns work.</li>
+    <li>Only the keyword enables it: never a class attribute, a <code>SNAPADMIN_*</code> setting or a
+    parent or proxy. The other admin keywords without it do nothing
+    (<code>snapadmin.W042</code>).</li>
+    <li>A <code>tenant_scoped</code> model whose default manager is not SnapAdmin's
+    <code>EsManager</code> is refused with <code>ImproperlyConfigured</code>
+    (<code>snapadmin.E009</code>), even when the check is silenced.</li>
+    <li>A <code>ModelAdmin</code> you registered before <code>register_all_admins()</code> wins.
+    Registering one afterwards raises Django's <code>AlreadyRegistered</code>: remove one of the two,
+    or register yours first.</li>
+  </ul>
+  <p>Prefer to write it yourself? Leave <code>admin_enabled</code> off:</p>
+  <pre><code>from django.contrib import admin
+from snapadmin.models import PIIMaskingAdminMixin
+
+@admin.register(LegacyStock)
+class LegacyStockAdmin(PIIMaskingAdminMixin, admin.ModelAdmin):
+    list_display = ("sku", "warehouse")</code></pre>
 
   <p>The registry itself is public: <code>snapadmin.registry.is_registered(model)</code> is the gate
   every surface asks. Applying <code>@snap_model</code> to a <code>SnapModel</code> subclass
@@ -1231,6 +1274,25 @@ class Product(models.Model):
     sanitizer with a wider allowlist.
   </div>
 
+  <h3 id="field-nullability">Nullability of Snap fields</h3>
+  <p><strong>A Snap field is optional unless you say otherwise</strong> — the opposite of plain Django.</p>
+  <table>
+    <tr><th>Declaration</th><th>Plain Django field</th><th>Snap field</th></tr>
+    <tr><td>nothing passed</td><td><code>null=False, blank=False</code></td><td><code>null=True, blank=True</code></td></tr>
+    <tr><td><code>required=True</code></td><td>no such argument</td><td><code>null=False, blank=False</code></td></tr>
+    <tr><td><code>null=…</code> / <code>blank=…</code></td><td>as written</td><td>as written; the one not passed follows <code>required</code></td></tr>
+  </table>
+  <p><code>snapadmin.I003</code> lists, per registered model, the fields that passed none of
+  <code>required</code>, <code>null</code> and <code>blank</code> (many-to-many fields have no column and
+  are left out; <code>snap_field()</code> on a plain Django field never changes its nullability). Say what
+  you mean:</p>
+<pre><code>title  = SnapCharField(max_length=100, required=True)            # mandatory
+note   = SnapTextField(null=True, blank=True)                    # optional, as before
+active = SnapBooleanField(default=True, blank=True)              # keeps the checkbox</code></pre>
+  <p>The last line matters: <code>null=True</code> written explicitly on a boolean turns its checkbox into a
+  three-state select. Adding the arguments a column already has needs no migration; <code>required=True</code>
+  on an existing column does, and rows holding <code>NULL</code> must be filled first.</p>
+
   <h3>Available field types</h3>
   <p>Every field type below maps 1:1 to a Django field (except the computed ones) and accepts all the flags above.</p>
   <table>
@@ -1257,8 +1319,13 @@ class Product(models.Model):
   columns and <code>SNAPADMIN_SHOW_IN_FORM_DEFAULT</code> does not apply to them. The read-only row is
   the admin method <code>snap_form_&lt;name&gt;</code>; write that name in a hand-written
   <code>fieldsets</code> (<code>admin_overrides</code>). An argument the column cannot use — a typo, or
-  a flag only editable fields have, such as <code>searchable=</code> — is ignored and reported as
-  <code>snapadmin.W033</code>.</p>
+  a flag only editable fields have, such as <code>searchable=</code> — raises <code>TypeError</code>
+  (up to 0.1.0b11 it was ignored; <code>snapadmin.W033</code>, retired in 0.1.0b12, reported it).</p>
+  <p><code>help_text=</code> (lazy translations included) is shown under the value on the change form, so it
+  needs <code>show_in_form=True</code>. As with Django's own <code>help_text</code> it is not escaped: HTML in
+  it is rendered, so never build it from user input.</p>
+<pre><code>total = SnapFunctionField(func=lambda o: o.net + o.tax, show_in_form=True,
+                          help_text=_("Net plus &lt;em&gt;tax&lt;/em&gt;."))</code></pre>
 <pre><code>class OrderItem(SnapModel):
     quantity = SnapPositiveIntegerField(show_in_form=True)
     price = SnapDecimalField(max_digits=10, decimal_places=2, show_in_form=True)
@@ -1482,9 +1549,9 @@ register_builtin_admins()</code></pre>
   <code>snapadmin.W015</code> skips such a model. It is admin-only: the REST API's equivalent is
   <code>api_read_only</code>; set both for a table nobody writes through either.</p>
 
-  <p id="admin-sections-deprecated"><strong><code>admin_sections</code> is deprecated.</strong> It was
-  declared on <code>SnapModel</code> but never read by anything; a model that sets it gets
-  <code>snapadmin.W026</code>. Group form fields with the per-field <code>tab</code> and
+  <p id="admin-sections-removed"><strong><code>admin_sections</code> was removed in 0.1.0b12.</strong>
+  Nothing ever read it; a model that still sets it fails <code>manage.py check</code> with
+  <code>snapadmin.E032</code>. Delete it, and group form fields with the per-field <code>tab</code> and
   <code>row</code> flags, or pass <code>fieldsets</code> through <code>admin_overrides</code>.</p>
 
   <h3 id="admin-extension-surface">Extending the generated admin</h3>
@@ -1618,7 +1685,8 @@ Order.es_filter(payload__status="paid")    # → ES field payload.status</code><
   models, an <code>EsQuerySet</code> for <code>ES_ONLY</code> — and carry the same
   <code>X-Snap-Query-Backend</code> marker. When Elasticsearch is disabled or a query errors, a
   <code>DUAL</code> model falls back to the equivalent database filter (failing closed to an empty
-  result if a term field has no backing column); an <code>ES_ONLY</code> model returns empty. Like
+  result if a term field has no backing column); an <code>ES_ONLY</code> model raises
+  <a href="#es-only-failures"><code>SnapEsUnavailable</code></a>. Like
   <code>es_search()</code>, this is a model-level query method — if you surface its results through
   your own view, apply your own permission and PII-masking checks (the built-in REST and GraphQL
   layers already do).</p>
@@ -1641,8 +1709,8 @@ Product.es_aggregate("category", query_string="laptop")</code></pre>
   <p><code>size</code> caps the number of buckets per field (default 10). When Elasticsearch is
   disabled or a query errors, a <code>DUAL</code> model recomputes each facet over the database with
   <code>values(field).annotate(Count)</code> — failing closed to empty buckets for a field or filter
-  term that has no backing column — while an <code>ES_ONLY</code> model returns empty buckets for
-  every requested field. An unknown or analysed-text-only field raises <code>ValueError</code>, same
+  term that has no backing column — while an <code>ES_ONLY</code> model raises
+  <a href="#es-only-failures"><code>SnapEsUnavailable</code></a>. An unknown or analysed-text-only field raises <code>ValueError</code>, same
   as <code>es_filter()</code>.</p>
 
   <h3 id="es-count">True match count — <code>es_count()</code></h3>
@@ -1660,8 +1728,8 @@ Order.es_count(payload__status="paid")         # → ES field payload.status</co
   <em>which</em> rows — a total for pagination, a dashboard tile, a guard before a bulk job — on a
   result set that may exceed the search limit. When Elasticsearch is disabled or a query errors, a
   <code>DUAL</code> model falls back to the equivalent database <code>count()</code> (failing closed to
-  <code>0</code> for a term field with no backing column); an <code>ES_ONLY</code> model returns
-  <code>0</code>. An unknown or analysed-text-only field raises <code>ValueError</code>, same as
+  <code>0</code> for a term field with no backing column); an <code>ES_ONLY</code> model raises
+  <a href="#es-only-failures"><code>SnapEsUnavailable</code></a>. An unknown or analysed-text-only field raises <code>ValueError</code>, same as
   <code>es_filter()</code>.</p>
 
   <h3 id="es-scan">Deep scan past 10k — <code>es_scan()</code></h3>
@@ -1684,8 +1752,10 @@ for log in SearchLog.es_scan(query_string="error 404", page_size=5000):
   rebuilt from the index. It fails safe the same way: a <code>DUAL</code> model whose Elasticsearch
   is disabled — or unreachable <em>before</em> any document is streamed — walks the equivalent
   database filter with <code>.iterator()</code> (failing closed to nothing if a term has no backing
-  column); an <code>ES_ONLY</code> model yields nothing. If ES fails <em>after</em> streaming has
-  begun, the scan stops where it was rather than restarting on the database and double-emitting.</p>
+  column). If ES fails <em>after</em> streaming has
+  begun, a <code>DUAL</code> scan stops where it was rather than restarting on the database and
+  double-emitting. An <code>ES_ONLY</code> model raises <code>SnapEsUnavailable</code> whenever the query
+  fails, mid-stream included.</p>
 
   <h4>Stream the primary keys of N-million matches — <code>source=False</code> + <code>limit</code></h4>
   <p>When you only need the pks of a huge match (to feed a bulk job, a queue, a downstream
@@ -1738,9 +1808,45 @@ for pk in Product.es_scan(available=True, db_fallback=False):  # raises if ES do
   loud failure is safer than a slow one; leave it at the default when the DB fallback is a legitimate,
   affordable backup. Set the project-wide posture once with
   <code>SNAPADMIN_ES_DB_FALLBACK</code> (default <code>True</code>); a per-call
-  <code>db_fallback=</code> always wins. <code>ES_ONLY</code> models are unaffected — they have no
-  database to fall back to — and a <em>mid-stream</em> <code>es_scan()</code> failure still stops rather
-  than raising, since its cursor is already gone.</p>
+  <code>db_fallback=</code> always wins. <code>ES_ONLY</code> models ignore it — they have no
+  database to fall back to and <a href="#es-only-failures">always raise</a>. A <em>mid-stream</em>
+  <code>es_scan()</code> failure of a <code>DUAL</code> model still stops rather than raising, since its
+  cursor is already gone.</p>
+
+  <h4 id="es-only-failures">Failures on <code>ES_ONLY</code> models</h4>
+  <p>Elasticsearch holds the only copy, so a failure is never turned into a success or a zero.
+  <code>save()</code>, <code>delete()</code>, <code>get()</code> (by pk), <code>es_filter()</code>,
+  <code>es_aggregate()</code>,
+  <code>es_count()</code>, <code>es_scan()</code> and <code>es_reindex_all()</code> raise
+  <code>snapadmin.es.SnapEsUnavailable</code> (a missing index and a rejected document included); REST
+  writes answer <code>503</code> without internals, the generated admin shows an error message and an
+  import reports the row as failed. An empty result stays empty. Two exceptions:</p>
+  <ul>
+    <li><code>es_search()</code> (and so <code>Model.objects</code>, the changelist, <code>/count/</code>
+    and list endpoints) raises as well, but answers an empty result while the index does not exist yet.
+    The streaming <code>/export/</code>
+    endpoint scans the whole index; with <code>?search=</code> it
+    is a search again, limited to <code>SNAPADMIN_ES_SEARCH_LIMIT</code> rows.</li>
+    <li><code>get()</code> raises <code>DoesNotExist</code> only when Elasticsearch answered that there
+    is no such document; an outage is <code>503</code> over REST, not <code>404</code>. The queryset
+    filters primary keys with <code>pk</code> / <code>id</code>, exact and <code>__in</code>, which is
+    what the admin's bulk delete uses.</li>
+    <li>With <code>ELASTICSEARCH_ENABLED = False</code> nothing raises: <code>save()</code> and
+    <code>delete()</code> store nothing and queries are empty.</li>
+  </ul>
+  <pre><code>from snapadmin.es import SnapEsUnavailable
+
+try:
+    total = SearchLog.es_count()
+except SnapEsUnavailable:
+    total = None  # keep the last value; do not write 0</code></pre>
+  <p>An <code>ES_ONLY</code> admin page that cannot read during an outage redirects to the admin index with
+  <em>The storage backend is unavailable.</em></p>
+  <p><strong>Indexes created before 0.1.0b12</strong> map <code>id</code> as <code>integer</code>, which
+  rejects <code>ES_ONLY</code> ids. Elasticsearch cannot change the type in place: set a new
+  <code>es_index_name</code>, run <code>manage.py migrate</code> (it creates the index with
+  <code>long</code>), then copy with Elasticsearch's <code>_reindex</code> API
+  (<code>{"source": {"index": "old"}, "dest": {"index": "new"}}</code>) while writes are stopped.</p>
 
   </details>
 
@@ -2233,6 +2339,13 @@ token = APIToken.create_for_user(
   <p>Include the token in every API request as an HTTP header:</p>
   <pre><code>Authorization: Token &lt;token_key&gt;</code></pre>
 
+  <p id="token-openapi">With drf-spectacular installed, the OpenAPI schema declares this as the
+  <code>snapadminToken</code> security scheme (subclasses of <code>APITokenAuthentication</code>
+  included) and Swagger UI shows <em>Authorize</em>; enter the whole value,
+  <code>Token &lt;token_key&gt;</code>. Nothing to configure. A project that wrote its own
+  <code>OpenApiAuthenticationExtension</code> for this class as a workaround may delete it; while it
+  stays (at the default <code>priority</code> or higher), it wins.</p>
+
   <div class="callout callout-warn">
     <strong>Tokens are hashed at rest</strong>
     Only a SHA-256 digest and the 8-character <code>token_prefix</code> are stored — the raw key is
@@ -2307,6 +2420,19 @@ with reserve(f"tenant:{tenant_id}", windows={60: 100, 3600: 1000}, concurrency=5
   <code>reserve()</code> cannot see on its own: call it after an upstream actually answers <code>429</code>,
   and every <code>reserve()</code> for that key fails fast (before touching a window or the concurrency
   counter) until the cooldown expires.</p>
+  <p><strong>Sliding windows for security limits.</strong> The default fixed window lets almost twice the
+  limit through across a boundary. For logins, tokens and codes pass <code>sliding=True</code>:</p>
+  <pre><code>with reserve(f"login:{username}", windows={300: 5}, sliding=True) as slot:
+    if not slot.allowed:
+        return too_many_requests(retry_after=slot.retry_after)</code></pre>
+  <p>It counts in ten sub-buckets per period, so no window of the period's length grants more than the
+  limit; an attempt expires up to 10&nbsp;% of the period late, never early. Refused attempts are not
+  counted, and <code>retry_after</code> is the longest wait among the windows. With several processes this
+  needs a shared cache with atomic <code>incr</code> (Redis, Memcached); Django's database and file caches
+  can lose concurrent counts. Servers' clocks must agree to within a tenth of the period.</p>
+  <p><strong>Testing with a fake clock.</strong> <code>SNAPADMIN_LIMITS_CLOCK</code> takes a callable or its
+  dotted path returning epoch seconds (default <code>time.time</code>). It drives the windows only; cooldown
+  and concurrency expiry belong to the cache.</p>
   <p><strong>Two honest limitations, worth reading before trusting this in production:</strong></p>
   <ul>
     <li><strong>Counters are per-process unless <code>CACHES</code> points at a shared backend.</strong>
@@ -2510,7 +2636,7 @@ Product.delete_pks_from_es(pks)          # one bulk delete_by_query, not one cal
   </div>
 
   <h3 id="es-search">Querying with <code>es_search()</code></h3>
-  <p><code>es_search(query_string=None, limit=20)</code> is the single entry point for search. It runs a fuzzy <code>multi_match</code> over the index when ES is enabled, and <strong>gracefully falls back to an ORM query</strong> (using the model's <code>searchable</code> fields) when ES is off or unreachable — so the same call works in every environment. <code>snap_search()</code> is a public alias with identical behavior.</p>
+  <p><code>es_search(query_string=None, limit=20, fields=None)</code> is the single entry point for search. It runs a fuzzy <code>multi_match</code> over the index when ES is enabled, and <strong>gracefully falls back to an ORM query</strong> (using the model's <code>searchable</code> fields) when ES is off or unreachable — so the same call works in every environment. <code>snap_search()</code> is a public alias with identical behavior.</p>
   <pre><code># Full-text search (fuzzy, typo-tolerant) — returns a queryset-like result
 results = Product.es_search("wireles headphones")     # note the typo — still matches
 for product in results:
@@ -2537,6 +2663,11 @@ articles = Article.es_search("django")   # works even with ELASTICSEARCH_ENABLED
     <strong>Return types</strong>
     For <code>DB_ONLY</code>/<code>DUAL</code>, <code>es_search()</code> returns a normal Django <code>QuerySet</code> (ES hits are mapped back to real DB rows, ES order preserved). For <code>ES_ONLY</code> it returns a lightweight <code>EsQuerySet</code> of model instances built straight from the index — iterable, sliceable, and countable, but not a DB queryset.
   </div>
+
+  <h4>Narrowing the searched fields</h4>
+  <p><code>fields</code> (default <code>None</code>: every field) is an allowlist of field names the term may match, applied to the Elasticsearch query and to the database fallback alike. A term with no field left matches nothing; without a term it has no effect. Use it when your own view serves a caller who may not see every field, since a match or no-match on a hidden one reveals its value. The generated REST and GraphQL APIs pass it themselves for masked and read-guarded fields; an override of <code>es_search()</code> must therefore accept it.</p>
+  <pre><code># match "name" only, whatever else the index maps
+Product.es_search("laptop", fields=["name"])</code></pre>
 
   <div class="callout callout-success">
     <strong>The REST API routes to ES automatically</strong>
@@ -2893,16 +3024,14 @@ for order in Order.objects.select_related("customer"):   # 1 query, total
   renamed:</p>
   <table>
     <tr><th>Old name</th><th>Use instead</th><th>Removed in</th></tr>
-    <tr><td><code>db_backup</code></td><td><code>snapadmin_db_backup</code></td><td><code>1.0</code></td></tr>
-    <tr><td><code>purge_expired_data</code></td><td><code>snapadmin_purge_expired_data</code></td><td><code>1.0</code></td></tr>
-    <tr><td><code>send_error_digest</code></td><td><code>snapadmin_send_error_digest</code></td><td><code>1.0</code></td></tr>
+    <tr><td><code>db_backup</code></td><td><code>snapadmin_db_backup</code></td><td><code>0.1.0b8</code></td></tr>
+    <tr><td><code>purge_expired_data</code></td><td><code>snapadmin_purge_expired_data</code></td><td><code>0.1.0b8</code></td></tr>
+    <tr><td><code>send_error_digest</code></td><td><code>snapadmin_send_error_digest</code></td><td><code>0.1.0b8</code></td></tr>
   </table>
-  <p>A command name lives in crontabs, Dockerfiles and CI, so <strong>the old names still work</strong>
-  — same arguments, same behaviour, plus one rename notice on stderr (stdout stays clean, so a piped
-  cron job is unaffected). <strong>They will be removed in <code>1.0</code></strong> — update your
-  schedules before then; the notice itself names the same window. <strong>Celery task names never
-  changed</strong> — <code>snapadmin.purge_expired_data</code> and friends were already prefixed, so
-  no Beat entry needs touching.</p>
+  <p>A command name lives in crontabs, Dockerfiles and CI: the old names no longer exist, so update
+  any schedule that still calls one. <strong>Celery task names never changed</strong> —
+  <code>snapadmin.purge_expired_data</code> and friends were already prefixed, so no Beat entry needs
+  touching.</p>
 
   <h3>Celery Setup</h3>
   <pre><code># myproject/celery.py
@@ -3149,7 +3278,25 @@ SNAPADMIN_BACKUP_SFTP_KNOWN_HOSTS = "/etc/snapadmin/known_hosts"</code></pre></l
 # ...or plain cron, without Celery:
 30 * * * *  python manage.py snapadmin_db_backup            # ships only what is due
 python manage.py snapadmin_db_backup --force                # all configured destinations, now
-python manage.py snapadmin_db_backup --destination remote   # one destination, now</code></pre>
+python manage.py snapadmin_db_backup --destination remote   # one destination, now
+python manage.py snapadmin_db_backup --ad-hoc               # all now, schedule untouched
+python manage.py snapadmin_db_backup --force --label pre-deploy</code></pre>
+
+  <p><strong>Manual runs.</strong> A plain <code>--force</code> or <code>--destination</code> run counts as
+  a scheduled one: the next planned run moves. <code>--ad-hoc</code> makes the same backup and leaves the
+  schedule alone (without <code>--destination</code> it covers every configured destination). It is a real,
+  restorable backup, so the overdue warning below counts it and <code>snapadmin_info</code> lists it as
+  <code>last_ad_hoc</code>, but it never decides what is due. <code>--label</code> tags the database dump
+  and manifest names (<code>snapadmin-db-+pre-deploy+&lt;timestamp&gt;…</code>): 1–40 of
+  <code>A-Z a-z 0-9 . _ -</code>, not starting with <code>.</code> or <code>-</code>. Ad-hoc and labelled
+  files share retention with the scheduled ones: they take <code>KEEP</code> slots and are deleted by the
+  same rule, so copy a backup elsewhere if it must outlive it.</p>
+
+  <p><strong>Overdue backups.</strong> When the due-check skips a destination although its last backup is
+  older than its interval (plus 2&nbsp;%), it logs the warning <code>backup_overdue</code> (destination,
+  <code>age_hours</code>, <code>interval_hours</code>) and the summary lists it under
+  <code>overdue</code>. This is a log line, not an alert: <code>snapadmin_health_alert</code> does not check
+  backup age, so watch for the event.</p>
 
   <p><strong>Keeping the backup hour where you put it.</strong> By default a destination's window is
   measured from its last <em>actual</em> run, so each run books the next one a full interval after it
@@ -3620,7 +3767,8 @@ logger.error("payment_failed", reason="card_declined")</code></pre>
 
   <!-- ── GDPR / Data Retention ───────────────────────────────────────────── -->
   <h2 id="gdpr">🔒 GDPR Data Retention</h2>
-  <p>SnapAdmin gives you a one-line retention window on any <code>SnapModel</code> to help comply with
+  <p>SnapAdmin gives you a one-line retention window on any <code>SnapModel</code> (or
+  <a href="#retention-plain">plain <code>@snap_model</code> model</a>) to help comply with
   EU data retention laws (GDPR) — a model-wide age, a per-row deadline, or both. The attributes below declare <em>what counts as expired</em>; a
   scheduled task you wire up is what actually deletes it. The same <code>snapadmin.purge_expired_data</code>
   task also covers two things that are not <code>SnapModel</code>s at all — the audit log and, if you opt
@@ -3676,6 +3824,43 @@ logger.error("payment_failed", reason="card_declined")</code></pre>
   and <code>snapadmin.W012</code> all treat a model configured this way as a model with retention —
   a per-row deadline is a retention rule on its own. On an <code>ES_ONLY</code> model the deadline
   column must be mapped as a <code>date</code> in the index, like <code>data_retention_field</code>.</p>
+
+  <h3 id="retention-plain">Retention on a plain <code>@snap_model</code> model</h3>
+  <div class="callout callout-warn">
+    <strong>Rows are deleted permanently.</strong> Run
+    <code>snapadmin_purge_expired_data --dry-run</code> and read the counts before scheduling it.
+  </div>
+  <pre><code>@snap_model(
+    subject_path=None,
+    data_retention_days=365,
+    data_retention_field="counted_at",
+    data_retention_files=["scan"],
+)
+class StockCount(models.Model):
+    counted_at = models.DateTimeField(auto_now=True)
+    scan = models.FileField(upload_to="counts/", blank=True)</code></pre>
+  <p>Passing <code>data_retention_days</code> or <code>data_retention_date_field</code> attaches
+  <code>purge_expired()</code>; the rules, file handling, <code>PROTECT</code> handling and dry run
+  are the ones described on this page. What differs from a <code>SnapModel</code>:</p>
+  <ul>
+    <li><strong>Hidden rows are purged too.</strong> Rows are read and deleted through an unfiltered
+    <code>QuerySet</code>, not through <code>objects</code> or the base manager: soft-deleted rows are
+    really deleted, and a custom <code>delete()</code> is not called.</li>
+    <li><strong>Only the keywords count.</strong> Class attributes (<code>snapadmin.W038</code>) and
+    project-wide <code>SNAPADMIN_DATA_RETENTION_*</code> settings never enable or change the purge.</li>
+    <li>A proxy or child class is not configured by its parent's keywords; deleting the parent's rows
+    still cascades as usual.</li>
+    <li>A model that already has a <code>purge_expired</code> keeps it, and the sweep calls that one.</li>
+    <li>A <code>tenant_scoped</code> model is purged across all tenants, like a <code>SnapModel</code>,
+    inside its <code>snap_background_context("retention")</code> hook when it declares one. (On a
+    plain model <code>tenant_scoped</code> is still <code>snapadmin.E009</code>.)</li>
+    <li>A keyword naming a missing or wrong-typed field is <code>snapadmin.E030</code>, and the purge
+    refuses to delete anything for that model. On a <code>SnapModel</code> the same rules apply to the
+    <code>data_retention_*</code> attributes (<code>snapadmin.E031</code>); there the two date fields may
+    also be reached over a relation (<code>"order__created_at"</code>), and names that your own
+    <code>_retention_filter</code>, <code>_retention_es_query</code>, <code>_retention_rules</code> or
+    <code>_purge_expired_files</code> interprets are not judged.</li>
+  </ul>
 
   <h3 id="retention-protected">Rows a <code>PROTECT</code> foreign key still holds</h3>
   <p>A tree whose retention is decided per row — <code>parent = ForeignKey("self",
@@ -3917,6 +4102,12 @@ Nothing was deleted. Resolve the blocking rows manually (delete or reassign them
     <code>subject_path</code> declaration — a model nobody registered is invisible before the question
     is even asked.
   </div>
+
+  <p id="subject-request-es-failure"><strong>When Elasticsearch fails.</strong> For an
+  <code>ES_ONLY</code> model that cannot be read or erased, the command finishes the other models,
+  names the failed one, records it in the audit entry (<code>models_failed</code>; an export lists it
+  under <code>incomplete</code> in the manifest) and exits non-zero. Such a run is never a complete
+  answer: run it again.</p>
 
   <h4 id="subject-path-reference">Reference</h4>
   <table>
@@ -4306,11 +4497,32 @@ class Invoice(SnapModel):
     <tr><th>Setting</th><th>Default</th><th>Description</th></tr>
     <tr><td><code>SNAPADMIN_TENANT_RESOLVER</code></td><td><em>unset</em></td><td>Dotted path to <code>resolver(request) -&gt; tenant value | None</code>. Unset means every request resolves to no tenant.</td></tr>
     <tr><td><code>SNAPADMIN_TENANT_USER_RESOLVER</code></td><td><em>unset</em></td><td>Dotted path to <code>resolver(user) -&gt; tenant value | None</code>, used to create an export/import job for a tenant-scoped model.</td></tr>
+    <tr><td><code>SNAPADMIN_TENANT_MODEL</code></td><td><code>None</code></td><td><code>"app_label.ModelName"</code> of your tenant model; switches <code>snapadmin.W040</code> on. A value naming no model is <code>snapadmin.E029</code>.</td></tr>
   </table>
   <table>
     <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
     <tr><td><code>snapadmin.E009</code></td><td>Error</td><td>A model sets <code>tenant_scoped = True</code> but its resolved tenant column does not exist, or the model was registered via <code>@snap_model</code> rather than subclassing <code>SnapModel</code> (unenforceable either way — this check does not demand every registered model declare tenant scoping).</td></tr>
+    <tr><td><code>snapadmin.W042</code></td><td>Warning</td><td>A plain <code>@snap_model</code> model passes admin keywords without <code>admin_enabled=True</code>, so they do nothing (<a href="#plain-admin">details</a>)</td></tr>
+    <tr><td><code>snapadmin.W040</code></td><td>Warning</td><td>With <code>SNAPADMIN_TENANT_MODEL</code> set: a registered model has a <code>ForeignKey</code> / <code>OneToOneField</code> to that model and never declares <code>tenant_scoped</code>.</td></tr>
   </table>
+
+  <h4 id="tenancy-unscoped">Finding models that forgot <code>tenant_scoped</code></h4>
+<pre><code>SNAPADMIN_TENANT_MODEL = "crm.Organisation"
+
+class Invoice(SnapModel):
+    organisation = SnapForeignKey("crm.Organisation", required=True)
+    tenant_field = "organisation"
+    tenant_scoped = True            # silent
+
+class Plan(SnapModel):
+    owner = SnapForeignKey("crm.Organisation", required=True)
+    tenant_scoped = False           # silent: a deliberate opt-out
+
+class Note(SnapModel):
+    organisation = SnapForeignKey("crm.Organisation", required=True)   # snapadmin.W040</code></pre>
+  <p><strong>Limit:</strong> only direct relations are seen. A model that reaches the tenant through another
+  model (<code>InvoiceLine → Invoice → Organisation</code>) is not reported, nor is one that stores the
+  tenant in a plain column. Unregistered models are not checked.</p>
 
   <!-- ── Enterprise config ─────────────────────────────────────────────────── -->
   <h2 id="enterprise-config">🏢 Enterprise Config <span class="badge">v0.1.0a8</span></h2>
@@ -4347,7 +4559,7 @@ SNAPADMIN_ANALYTICS_DB_ALIAS = "read_replica"</code></pre>
   email — so on a model with any masked field it reads <code>Customer #12</code> instead, in the
   audit changelist, its search, the change form, the timeline and the export, for anyone who may
   not see every masked field of that model raw. Django's own history message stores a masked
-  field's values masked. A JSON field is masked value by value and keeps its keys; a rule's
+  field's values masked, for inline rows too (lines written before 0.1.0b12 for inline rows stay raw). A JSON field is masked value by value and keeps its keys; a rule's
   constant <code>replacement</code> replaces each value, not the object.</p>
   <pre><code># settings.py
 SNAPADMIN_MASKED_FIELDS = {
@@ -4476,11 +4688,20 @@ SNAPADMIN_MASKING_RULES = {
   <p>Works on both doors: a <code>SnapModel</code> subclass sets it as a plain class attribute; a
   <code>@snap_model</code>-decorated plain model sets it via
   <code>registry.register(Model, api_field_permissions={...})</code> (the decorator's own
-  <code>api_field_permissions=</code> keyword is a follow-up). Applied so far to the two surfaces an
-  external API consumer actually reaches — <strong>REST</strong> (the serializer, plus the
-  <code>?field=</code>/<code>?ordering=</code>/<code>?search=</code> oracle-prevention filters, same
-  precedent as PII masking above) and <strong>GraphQL</strong>; the admin form and background export
-  are a follow-up.</p>
+  <code>api_field_permissions=</code> keyword is a follow-up).</p>
+  <p>The guard holds on <strong>REST</strong> (serializer and
+  <code>?field=</code>/<code>?ordering=</code>/<code>?search=</code>), <strong>GraphQL</strong>,
+  <strong>export files</strong> (the column and its header are left out, judged for the requesting user
+  when the job runs) and the <strong>admin</strong>: generated admins, <code>SnapTabularInline</code> /
+  <code>SnapStackedInline</code> and your own <code>ModelAdmin</code> with the mixin leave an unreadable
+  field out of the list, form, search, filters, lookups, ordering, history and audit diffs; a field
+  that is readable but not writable is read-only; adding is refused when such a field is required and
+  has no default.</p>
+  <pre><code>@admin.register(Employee)
+class EmployeeAdmin(PIIMaskingAdminMixin, ModelAdmin):
+    list_display = ("name", "salary")  # "salary" only for holders of hr.view_salary</code></pre>
+  <p>Your own display methods and <code>__str__</code> are not inspected; give a method
+  <code>ordering="salary"</code> in <code>@admin.display</code> and it is hidden with the field.</p>
 
   <h3>SSO / OAuth2 login buttons</h3>
   <p>SnapAdmin only <em>renders</em> the providers you already wired into
@@ -4648,6 +4869,13 @@ class BigModel(snap_models.SnapModel):
 curl -H "Authorization: Token $TOKEN" -H "Content-Type: application/json" \
      -d '{"app_label": "demo", "model": "Product", "export_format": "xlsx"}' \
      http://localhost:8000/api/exports/</code></pre>
+
+  <p><strong><code>ES_ONLY</code> models</strong> have no table, so their rows are streamed from the index
+  with <code>es_scan</code> (no <code>SNAPADMIN_ES_SEARCH_LIMIT</code> cap). The file holds the stored columns:
+  the primary key and the mapped, unencrypted fields, masked and permission-guarded as usual. A filter is an
+  exact value of one of them, or <code>pk</code>/<code>id</code> (<code>__in</code>), e.g.
+  <code>{"results_count": 3}</code>; any other lookup fails the job. Such a job starts over instead of resuming,
+  and an outage (or <code>ELASTICSEARCH_ENABLED=False</code>) fails it and leaves no file.</p>
 
   <h4 id="export-xlsx">XLSX — the container format <span class="badge">extra</span></h4>
   <p><code>export_format="xlsx"</code> writes a real workbook via <code>openpyxl</code>, installed with
@@ -5178,6 +5406,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>SNAPADMIN_SHOW_IN_FORM_DEFAULT</code></td><td><code>False</code></td><td>Project-wide default for every <code>Snap*Field</code>'s <code>show_in_form</code> — raise it when adopting SnapAdmin onto models that never set the flag per field; an explicit per-field value still wins (<code>snapadmin.W015</code> flags a model whose form would render empty regardless of the cause)</td></tr>
     <tr><td><code>SNAPADMIN_CONNECTIVITY_ENABLED</code></td><td><code>False</code></td><td>Load the admin-wide health-poll/save-guard/sidebar-badge layer (<code>snapadmin/js/connectivity.js</code>) — only takes effect when at least one registered model also has <code>offline_mode = True</code> (see <a href="#offline">Offline Mode</a>)</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CACHE_ALIAS</code></td><td><code>"default"</code></td><td>Which <code>CACHES</code> entry <code>snapadmin.limits.reserve()</code> stores its window/concurrency/cooldown counters in — point it at a shared backend before relying on quotas across more than one worker process (see <a href="#quotas">Quotas &amp; Rate Limits</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_LIMITS_CLOCK</code></td><td><code>time.time</code></td><td>Callable or dotted path returning epoch seconds, used by <code>snapadmin.limits</code> for its windows, so tests can move time: <code>SNAPADMIN_LIMITS_CLOCK = "myapp.testing.clock"</code>. A value that cannot be called fails <code>manage.py check</code> (<code>snapadmin.E029</code>)</td></tr>
     <tr><td><code>SNAPADMIN_STARTUP_REPORT</code></td><td><code>"auto"</code></td><td>Print what SnapAdmin has switched on when the development server starts — <code>"auto"</code> (under <code>DEBUG</code>, dev server only), <code>True</code> (every process but machine-read commands), <code>False</code> (never); see <a href="#startup-report">Startup report</a></td></tr>
     <tr><td><code>SNAPADMIN_STARTUP_REPORT_PROBES</code></td><td><code>False</code></td><td>Add the health probes to the startup report (a connection each, at boot)</td></tr>
   </table>
@@ -5215,7 +5444,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><th>Variable</th><th>Default</th><th>Description</th></tr>
     <tr><td><code>SNAPADMIN_EXPORT_ENABLED</code></td><td><code>True</code></td><td>Enable the async background export API (<code>/api/exports/</code>)</td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_CHUNK_SIZE</code></td><td><code>1000</code></td><td>Rows per export chunk (progress + resume granularity)</td></tr>
-    <tr><td><code>SNAPADMIN_EXPORT_DIR</code></td><td><code>BASE_DIR/exports</code></td><td>Directory the local export working files are written to (also the default storage's root)</td></tr>
+    <tr><td><code>SNAPADMIN_EXPORT_DIR</code></td><td><code>BASE_DIR/snapadmin_exports</code></td><td>Private directory of the export working files and the default storage's root (mode <code>0700</code> when created by default; the current working directory replaces a missing <code>BASE_DIR</code>). Keep it outside <code>MEDIA_ROOT</code> / <code>STATIC_ROOT</code> (<code>snapadmin.W039</code>). Web and worker processes must see the same directory — in separate containers, a shared private volume, e.g. <code>SNAPADMIN_EXPORT_DIR = "/srv/private/exports"</code>. Files written before 0.1.0b12 under <code>MEDIA_ROOT/snapadmin_exports</code> are still served and purged while neither this nor <code>SNAPADMIN_EXPORT_STORAGE</code> is set</td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_STORAGE</code></td><td>—</td><td>Dotted path to a <code>Storage</code> subclass export files are published to and downloaded from; unset uses local <code>FileSystemStorage</code> rooted at <code>SNAPADMIN_EXPORT_DIR</code></td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_MAX_ROWS</code></td><td><code>0</code></td><td>Row ceiling for the synchronous <code>.../export/</code> when no valid <code>?limit=</code> is passed; <code>0</code> = unlimited. Exceeding it responds <code>413</code> and points the caller at <code>POST /api/exports/</code></td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_LIMIT_MAX</code></td><td><code>0</code></td><td>Hard cap an explicit <code>?limit=</code> on <code>.../export/</code> is clamped down to; <code>0</code> = no clamp</td></tr>
@@ -5475,11 +5704,22 @@ class Invoice(snap_models.SnapModel):
     backend-capability gates; the 12 deselected tests need a live Elasticsearch.
   </div>
 
-  <p id="testing-sdist"><strong>The suite ships with the source distribution.</strong> The wheel a
-  project installs carries only <code>snapadmin/</code>; the sdist also carries <code>tests/</code>,
-  the demo project it runs against, the docs it checks for truth and <code>pytest.ini</code>. Unpack
-  it and run <code>python -m pytest</code> inside to hold an installed version to the same checks
-  CI runs — without cloning the repository.</p>
+  <p id="testing-sdist"><strong>Run the suite against your own environment.</strong> The wheel a
+  project installs carries only <code>snapadmin/</code>; the source distribution (sdist) also carries
+  <code>tests/</code>, the demo project they run against, the docs they check, <code>conftest.py</code>
+  and <code>pytest.ini</code>. To hold the version you use to the checks CI runs, with your Python and
+  your dependency versions, unpack it in an empty directory and use a copy of your virtual environment
+  (the test requirements may upgrade packages):</p>
+  <pre><code>pip download --no-binary :all: --no-deps django-snapadmin==X.Y.Z
+tar xzf django_snapadmin-X.Y.Z.tar.gz
+cd django_snapadmin-X.Y.Z
+pip install -r demo/requirements.txt      # the demo's and the tests' dependencies
+pip install "Django==5.2.*"               # optional: pin what your project runs
+python -m pytest</code></pre>
+  <p>Use <code>python -m pytest</code>, not bare <code>pytest</code>: it puts the unpacked directory
+  on the import path, so the tests import the demo project and the unpacked <code>snapadmin/</code>
+  (the same code as that version's wheel). Tests that need a git checkout, a live Elasticsearch, a
+  browser or an optional command-line tool are skipped or deselected.</p>
 
   <p id="testing-breakdown"><strong>Where the tests go.</strong> Beyond the contract and docs
   suites, the heaviest areas are the ones with the most ways to go wrong — each figure a
@@ -6539,8 +6779,8 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W037</code>, <code>snapadmin.E001</code>–<code>E029</code> and
-    <code>snapadmin.I001</code>–<code>I002</code> —
+    <code>snapadmin.W001</code>–<code>W042</code>, <code>snapadmin.E001</code>–<code>E032</code> and
+    <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.
   </p>
@@ -6876,8 +7116,8 @@ SNAPADMIN_BACKUP_NETWORK_DIR=/mnt/box/snapadmin</code></pre>
       <td><code>LegacyStockLevel</code></td>
       <td>—</td>
       <td>The <a href="#two-ways">other door</a>: a plain <code>django.db.models.Model</code> opted in
-      with <code>@snap_model</code> instead of subclassing, with the consequences visible — no ES, no
-      retention purge, and a hand-written <code>ModelAdmin</code> because nothing is generated for it.
+      with <code>@snap_model</code> instead of subclassing, with the consequences visible — no ES;
+      retention purge and <a href="#plain-admin">generated admin</a> are opted into by keyword.
       Also carries the demo's <a href="#field-permissions"><code>api_field_permissions</code></a>
       guard (<code>reorder_cost</code> is readable only with <code>demo.view_stock_cost</code>)</td>
     </tr>

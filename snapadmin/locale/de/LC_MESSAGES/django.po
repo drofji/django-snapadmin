@@ -788,6 +788,14 @@ msgstr "Lokal"
 msgid "No description provided."
 msgstr "Keine Beschreibung angegeben."
 
+#: models.py
+msgid "The storage backend is unavailable. The change was not saved."
+msgstr "Das Speicher-Backend ist nicht verfügbar. Die Änderung wurde nicht gespeichert."
+
+#: models.py
+msgid "The storage backend is unavailable."
+msgstr "Das Speicher-Backend ist nicht verfügbar."
+
 #~ msgid "English"
 #~ msgstr "Englisch"
 

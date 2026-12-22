@@ -19,7 +19,8 @@ from snapadmin.conf import get_setting
 from snapadmin.logging_config import get_logger
 from snapadmin.diagnostics.registry import register
 from snapadmin.models import EsStorageMode
-from snapadmin.registry import get_model_meta, is_registered
+from snapadmin.registry import get_model_meta, is_registered, is_snap_model, meta_for
+from snapadmin.retention import retention_setting
 
 logger = get_logger(__name__)
 
@@ -45,13 +46,9 @@ def _registered_models() -> list[type[Model]]:
 def _door(model: type[Model]) -> str:
     """Which registration door ``model`` came through: ``"subclass"`` or ``"decorator"``.
 
-    ``register_admin`` is defined on ``SnapModel`` itself, so every subclass carries it
-    unconditionally; a ``@snap_model``-decorated plain model never does, since the decorator only
-    registers metadata. That makes it the ground-truth marker rather than an ``issubclass`` guess
-    on the model's shape — the same marker ``features.py``'s ``decorated_models`` capability
-    already uses.
+    Decided by :func:`~snapadmin.registry.is_snap_model`, never by the presence of an attribute.
     """
-    return "subclass" if hasattr(model, "register_admin") else "decorator"
+    return "subclass" if is_snap_model(model) else "decorator"
 
 
 def _inactive_capabilities(model: type) -> str:
@@ -61,8 +58,11 @@ def _inactive_capabilities(model: type) -> str:
     dicts into one aligned table, and a nested list value on even one item would fall it back to
     the far noisier per-item rendering (see ``diagnostics/render.py``'s ``_render_table``).
     """
+    opted_in = {"generated_admin"} if meta_for(model).get("admin_enabled") else set()
     return ", ".join(
-        name for name, marker in _DOOR_CAPABILITY_MARKERS if not hasattr(model, marker)
+        name
+        for name, marker in _DOOR_CAPABILITY_MARKERS
+        if not hasattr(model, marker) and name not in opted_in
     )
 
 
@@ -76,7 +76,7 @@ def _model_items(masked: set) -> list[dict]:
                 "door": _door(model),
                 "inactive_capabilities": _inactive_capabilities(model),
                 "es_mode": get_model_meta(model, "es_storage_mode", EsStorageMode.DB_ONLY).name,
-                "retention_days": get_model_meta(model, "data_retention_days", None),
+                "retention_days": retention_setting(model, "data_retention_days"),
                 "write_restricted": get_model_meta(model, "api_write_fields", None) is not None,
                 "masked": bool(masked & field_names),
             }

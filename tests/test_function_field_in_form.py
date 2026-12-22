@@ -25,6 +25,7 @@ from decimal import Decimal
 import pytest
 from django.contrib import admin
 from django.contrib.admin import AdminSite
+from django.contrib.admin.helpers import AdminReadonlyField
 from django.db import models
 from django.test import RequestFactory
 from django.test.utils import isolate_apps, override_settings
@@ -488,11 +489,21 @@ PARAMETER_EFFECTS = {
 }
 
 
+def _effect_of_help_text(site, request):
+    model = _model_with(
+        snap_fields.SnapFunctionField(func=lambda obj: "x", show_in_form=True, help_text="why")
+    )
+    form = _generated_admin(model, site).get_form(request, model(pk=1))
+    return form._meta.help_texts == {_form_name("computed"): "why"}
+
+
 def _effect_of_extra_arguments(site, request):
-    field = snap_fields.SnapFunctionField(lambda obj: "x", None, True, False, False, "stray", typo=1)
-    return field.unused_arguments == ("1 extra positional argument", "typo")
+    with pytest.raises(TypeError, match="does not accept"):
+        snap_fields.SnapFunctionField(lambda obj: "x", None, True, False, False, "stray", typo=1)
+    return True
 
 
+PARAMETER_EFFECTS["help_text"] = _effect_of_help_text
 PARAMETER_EFFECTS["*args"] = _effect_of_extra_arguments
 PARAMETER_EFFECTS["**kwargs"] = _effect_of_extra_arguments
 
@@ -533,7 +544,7 @@ class TestEveryParameterIsHonoured:
 
         values = {
             "verbose_name": "Label", "show_in_list": False, "show_in_form": True,
-            "safe_html": True, "tab": "T", "row": "r",
+            "safe_html": True, "tab": "T", "row": "r", "help_text": "h",
         }
         field = snap_property(**values)(method)
 
@@ -547,82 +558,99 @@ class TestEveryParameterIsHonoured:
         )
 
 
-# ── An argument the column cannot use is reported, never dropped (W033) ────
+# ── An argument the column cannot use is refused (TypeError) ────────────────
 
 
-def _models_for_check(monkeypatch, *models_) -> None:
-    from snapadmin import checks
+class TestUnusableArgumentsAreRefused:
+    """Such an argument used to be dropped, then reported as ``snapadmin.W033``;
+    since 0.1.0b12 it raises, like an unknown argument of any other field."""
 
-    monkeypatch.setattr(checks.apps, "get_models", lambda: list(models_))
+    def test_keywords_and_extra_positionals_are_named_with_the_remedy(self):
+        with pytest.raises(TypeError) as excinfo:
+            snap_fields.SnapFunctionField(
+                lambda obj: "x", "Label", True, False, False, "stray", searchable=True, typo=1
+            )
 
-
-class TestUnusedArgumentsAreReported:
-    """The constructor took ``*args, **kwargs`` and dropped them: a typo such as
-    ``show_in_fom=True`` or a flag only editable fields have (``searchable=``)
-    did nothing, with no signal — the same class of bug as ``show_in_form``.
-    Every other Snap field fails on an unknown argument (Django's ``TypeError``);
-    this one now records it and ``snapadmin.W033`` names it at startup."""
-
-    def test_unknown_keywords_and_extra_positionals_are_recorded(self):
-        field = snap_fields.SnapFunctionField(
-            lambda obj: "x", "Label", True, False, False, "stray", searchable=True, show_in_fom=True
+        assert str(excinfo.value) == (
+            "SnapFunctionField does not accept 1 extra positional argument(s), 'searchable', "
+            "'typo'. Remove them: a computed column takes func, verbose_name, show_in_list, "
+            "show_in_form, safe_html, tab, row and help_text."
         )
 
-        assert field.unused_arguments == ("1 extra positional argument", "searchable", "show_in_fom")
+    def test_a_badge_names_itself_and_its_own_arguments(self):
+        with pytest.raises(TypeError) as excinfo:
+            snap_fields.SnapStatusBadgeField(
+                "status",
+                choices=[snap_fields.SnapStatusBadgeFieldChoice("paid")],
+                filterable=True,
+            )
 
-    def test_a_clean_declaration_records_nothing(self):
-        field = snap_fields.SnapFunctionField(func=lambda obj: "x", show_in_form=True, tab="T")
-
-        assert field.unused_arguments == ()
-
-    def test_a_badge_forwards_its_unknown_keywords_to_the_same_record(self):
-        badge = snap_fields.SnapStatusBadgeField(
-            "status", choices=[snap_fields.SnapStatusBadgeFieldChoice("paid")], filterable=True
+        assert str(excinfo.value).startswith(
+            "SnapStatusBadgeField does not accept 'filterable'. Remove it: a computed column "
+            "takes field_name, choices,"
         )
 
-        assert badge.unused_arguments == ("filterable",)
+    def test_computed_columns_are_not_migration_fields(self):
+        """No migration can have recorded one, so refusing arguments cannot
+        break an adopter's migration history."""
+        for cls in (snap_fields.SnapFunctionField, snap_fields.SnapStatusBadgeField):
+            assert not issubclass(cls, models.Field)
+            assert not hasattr(cls, "deconstruct")
 
-    def test_w033_names_the_model_the_column_and_the_arguments(self, monkeypatch):
-        from snapadmin import checks
 
+# ── help_text: under the read-only value, in both themes ─────────────────────
+
+
+@pytest.mark.django_db
+class TestHelpText:
+    @pytest.mark.parametrize("theme", ["unfold", "stock"])
+    def test_it_is_rendered_like_django_help_text(
+        self, theme, isolated_site, staff_request, monkeypatch
+    ):
+        from django.utils.translation import gettext_lazy
+
+        from snapadmin import admin_gen
+
+        if theme == "stock":
+            monkeypatch.setattr(admin_gen, "UNFOLD_INSTALLED", False)
         with isolate_apps("snapadmin"):
-            model = _isolated_model("Sloppy", {
-                "total": snap_fields.SnapFunctionField(func=lambda obj: "x", searchable=True),
-                "fine": snap_fields.SnapFunctionField(func=lambda obj: "y"),
+            model = _isolated_model(f"Helped{theme}", {
+                "computed": snap_fields.SnapFunctionField(
+                    func=lambda obj: "x", show_in_form=True,
+                    help_text=gettext_lazy("Net <em>of</em> tax"),
+                ),
             })
-        _models_for_check(monkeypatch, model)
+        model_admin = _generated_admin(model, isolated_site)
+        form = model_admin.get_form(staff_request, model(pk=1))(instance=model(pk=1))
+        row = AdminReadonlyField(form, _form_name("computed"), True, model_admin)
 
-        messages = checks.check_function_field_arguments(None)
+        assert str(row.field["help_text"]) == "Net <em>of</em> tax"
 
-        assert [(m.id, m.level) for m in messages] == [("snapadmin.W033", 30)]
-        assert messages[0].msg == (
-            "SnapFunctionField 'total' on snapadmin.Sloppy ignores argument(s): searchable."
-        )
-        assert "func, verbose_name, show_in_list, show_in_form, safe_html, tab, row" in messages[0].hint
+    def test_a_projects_own_form_help_texts_win_and_are_kept(self, isolated_site, staff_request):
+        from django import forms
 
-    def test_w033_reaches_a_column_inherited_from_an_abstract_base(self, monkeypatch):
-        from snapadmin import checks
+        class OwnForm(forms.ModelForm):
+            class Meta:
+                help_texts = {"name": "mine"}
 
         with isolate_apps("snapadmin"):
-            base = _isolated_model("SloppyBase", {
-                "total": snap_fields.SnapFunctionField(func=lambda obj: "x", editable=False),
-            }, abstract=True)
-            model = _isolated_model("SloppyChild", {}, bases=(base,))
-        _models_for_check(monkeypatch, model)
+            model = _isolated_model("OwnHelp", {
+                "name": snap_fields.SnapCharField(max_length=5, show_in_form=True),
+                "computed": snap_fields.SnapFunctionField(
+                    func=lambda obj: "x", show_in_form=True, help_text="theirs"
+                ),
+                "admin_overrides": {"form": OwnForm},
+            })
+        model_admin = _generated_admin(model, isolated_site)
 
-        assert [m.msg for m in checks.check_function_field_arguments(None)] == [
-            "SnapFunctionField 'total' on snapadmin.SloppyChild ignores argument(s): editable.",
-        ]
+        assert model_admin.get_form(staff_request, model(pk=1))._meta.help_texts == {
+            "name": "mine", _form_name("computed"): "theirs",
+        }
 
-    def test_w033_is_registered(self):
-        from snapadmin import checks
+    def test_the_real_change_page_shows_it(self, admin_client, showcase):
+        response = admin_client.get(f"/admin/demo/showcase/{showcase.pk}/change/")
 
-        assert checks.check_function_field_arguments in checks.ALL_CHECKS
-
-    def test_the_demo_project_is_clean(self):
-        from snapadmin import checks
-
-        assert checks.check_function_field_arguments(None) == []
+        assert "Built from the text and integer fields." in response.content.decode()
 
 
 # ── Inherited declarations behave like the model's own (#EXT3o parity) ─────

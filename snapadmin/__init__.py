@@ -59,11 +59,13 @@ Declaring models
     ``snapadmin.models``
         ``SnapModel`` (the declarative base and ``register_all_admins()``),
         ``snap_model`` (the decorator that opts a **plain** ``models.Model`` in —
-        metadata and registration only: no ES manager, no ``purge_expired()``, no
-        generated admin), ``snap_property`` (a method decorator for a computed,
+        metadata and registration: no ES manager, no generated admin;
+        ``data_retention_days`` / ``data_retention_date_field`` add the
+        retention purge, which deletes rows permanently), ``snap_property``
+        (a method decorator for a computed,
         display-only column — the decorator form of ``SnapFunctionField``, works
         on either door; ``show_in_form=True`` adds it read-only to the change
-        form, ``snapadmin.W033`` names arguments it ignores), ``EsStorageMode``, ``APIToken``, ``ErrorEvent``, the ES
+        form, an argument it cannot use raises ``TypeError``), ``EsStorageMode``, ``APIToken``, ``ErrorEvent``, the ES
         manager/queryset.
     ``snapadmin.es``
         The Elasticsearch integration's model-layer pieces — ``EsStorageMode``,
@@ -71,6 +73,9 @@ Declaring models
         ``snapadmin.models`` (#SIMPL1f) for size, and re-exported from there
         unchanged: ``from snapadmin.models import EsManager`` keeps working, and
         this is the module to read when working on the ES integration itself.
+    ``snapadmin.retention``
+        The GDPR retention purge (permanent deletion) shared by ``SnapModel``
+        and ``@snap_model(data_retention_days=...)``.
     ``snapadmin.jobs``
         The resumable background-job models — ``SnapJobBase``, ``SnapExportJob``,
         ``SnapReindexJob``, ``SnapImportJob`` — split out of ``snapadmin.models``
@@ -287,8 +292,8 @@ Operations
         made ``SNAPADMIN_PROFILE = "api"`` invert to "API off" at 1.0 — so
         ``"full"`` and an unset profile are no longer the same thing.
     ``snapadmin.checks``
-        Django system checks — warnings ``snapadmin.W001``…``W037``, errors
-        ``snapadmin.E001``…``E029`` and infos ``I001``…``I002`` catch
+        Django system checks — warnings ``snapadmin.W001``…``W042``, errors
+        ``snapadmin.E001``…``E032`` and infos ``I001``…``I003`` catch
         misconfiguration at startup, so read
         them before debugging behaviour. The masking checks are *errors* because
         a mistyped rule fails open: it masks nothing and says nothing.
@@ -311,7 +316,7 @@ Operations
         backups configured while ``SNAPADMIN_BACKUP_ENABLED`` is off, ``W024``
         an ``env`` part with no file behind ``SNAPADMIN_BACKUP_ENV_FILE``,
         ``W025`` a model with masked fields behind a hand-written admin that
-        does not mask, ``W026`` the deprecated ``admin_sections``, ``W027`` a
+        does not mask, ``E032`` the removed ``admin_sections``, ``W027`` a
         ``SNAPADMIN_STARTUP_REPORT`` that is not ``"auto"``/``True``/``False``. ``E027`` is
         ``SnapModel``'s ``EsManager`` and a project's own ``objects`` manager
         replacing each other silently — a mixin's scoping manager hidden, or a

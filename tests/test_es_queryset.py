@@ -10,7 +10,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.test import override_settings
 from snapadmin.models import EsQuerySet, EsManager, EsStorageMode
+from snapadmin.es.errors import SnapEsUnavailable
 
 
 def _make_hits(*names):
@@ -137,13 +139,24 @@ class TestEsQuerySetGet:
         assert result.pk == 99
 
     @pytest.mark.django_db
-    def test_get_with_pk_es_error_raises_does_not_exist(self):
+    def test_get_of_a_missing_document_raises_does_not_exist(self):
+        from demo.apps.shop.models import Product
+        from elasticsearch import NotFoundError
+        mock_es = MagicMock()
+        mock_es.get.side_effect = NotFoundError("not found", MagicMock(status=404), {})
+        qs = EsQuerySet(Product, [])
+        with patch.object(Product, "get_es_client", return_value=mock_es):
+            with pytest.raises(Product.DoesNotExist):
+                qs.get(pk=99)
+
+    def test_get_with_pk_es_error_raises_unavailable(self):
         from demo.apps.shop.models import Product
         mock_es = MagicMock()
         mock_es.get.side_effect = Exception("ES unavailable")
         qs = EsQuerySet(Product, [])
-        with patch.object(Product, "get_es_client", return_value=mock_es):
-            with pytest.raises(Product.DoesNotExist):
+        with override_settings(ELASTICSEARCH_ENABLED=True), \
+                patch.object(Product, "get_es_client", return_value=mock_es):
+            with pytest.raises(SnapEsUnavailable):
                 qs.get(pk=99)
 
     @pytest.mark.django_db

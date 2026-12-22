@@ -28,6 +28,9 @@ db.sqlite3-journal
 
 # Media and static files
 media/
+# Export files (SNAPADMIN_EXPORT_DIR, demo and default)
+/exports/
+snapadmin_exports/
 staticfiles/
 static_root/
 

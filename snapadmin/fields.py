@@ -152,7 +152,10 @@ class SnapField:
     ``required``
         ``True`` yields ``null=False, blank=False``; the default ``False`` yields
         ``null=True, blank=True``. Set it instead of the two Django kwargs so the
-        database and the mirrored ES document stay in agreement.
+        database and the mirrored ES document stay in agreement. **This differs
+        from plain Django**, where a field is mandatory unless told otherwise;
+        ``snapadmin.I003`` lists the fields that passed none of ``required``,
+        ``null`` and ``blank``.
     ``updatable``
         Allow the value to change after creation. ``False`` makes it write-once.
     ``autocomplete``
@@ -180,6 +183,17 @@ class SnapField:
     """
 
     def _initializeSnapLogic(self, **kwargs) -> dict:
+        # Whether the developer said anything about nullability, read before the
+        # defaults below fill it in; snapadmin.I003 lists the fields that did not.
+        # An attribute only: deconstruct() and migrations never see it.
+        self._snap_nullability_declared = any(
+            key in kwargs
+            for key in (
+                SnapFieldAttributeEnum.REQUIRED.value,
+                DjangoFieldAttributeEnum.NULL.value,
+                DjangoFieldAttributeEnum.BLANK.value,
+            )
+        )
         kwargs = self.__handleRequiredFlag(**kwargs)
         kwargs = self.__applySnapDefaults(**kwargs)
         kwargs = self.__reinitializeAutocomplete(**kwargs)
@@ -572,6 +586,8 @@ def snap_field(field: models.Field, **kwargs: bool | str | None) -> models.Field
 
     if SnapFieldAttributeEnum.REQUIRED.value in kwargs:
         _apply_required_flag(field, bool(kwargs[SnapFieldAttributeEnum.REQUIRED.value]))
+        # A wrapped Snap*Field has now been told about nullability (snapadmin.I003).
+        field._snap_nullability_declared = True  # type: ignore[attr-defined]
 
     editable_key = SnapFieldAttributeEnum.EDITABLE.value
     if editable_key in kwargs:
@@ -1953,6 +1969,12 @@ class SnapFunctionField(SnapNotDatabaseField):
     Pass ``safe_html=True`` only for markup you generate yourself; the returned
     value is escaped otherwise.
 
+    ``help_text`` is shown under the value on the change form, so it needs
+    ``show_in_form=True``. As with Django's own ``help_text`` it is **not**
+    escaped: HTML in it is rendered, so never build it from user input.
+
+    Any other argument raises ``TypeError``.
+
     ``show_in_form=True`` also shows the value **read-only on the change form**
     (never on the add form — there is no saved row to compute from yet), in its
     ``tab=`` and ``row=`` and in declaration order among the model's fields. The
@@ -1960,6 +1982,11 @@ class SnapFunctionField(SnapNotDatabaseField):
     use in a hand-written ``fieldsets``. Default ``False`` — unlike editable
     fields, ``SNAPADMIN_SHOW_IN_FORM_DEFAULT`` does not apply here.
     """
+
+    #: Named in the TypeError an unusable argument raises.
+    _ACCEPTED_ARGUMENTS = (
+        "func, verbose_name, show_in_list, show_in_form, safe_html, tab, row and help_text"
+    )
 
     def __init__(
         self,
@@ -1971,8 +1998,22 @@ class SnapFunctionField(SnapNotDatabaseField):
         *args,
         tab: str | Promise | None = None,
         row: str | None = None,
+        help_text: str | Promise = "",
         **kwargs,
     ):
+        # A computed column has no editable field behind it, so an argument it has
+        # no use for (a typo, or searchable=/filterable=/editable=) is refused, as
+        # Django refuses one on every other field. *args/**kwargs exist only to say
+        # which argument and what to do instead.
+        if args or kwargs:
+            refused = [repr(name) for name in sorted(kwargs)]
+            if args:
+                refused.insert(0, f"{len(args)} extra positional argument(s)")
+            raise TypeError(
+                f"{type(self).__name__} does not accept {', '.join(refused)}. Remove "
+                f"{'it' if len(args) + len(kwargs) == 1 else 'them'}: a computed column takes "
+                f"{self._ACCEPTED_ARGUMENTS}."
+            )
         if not callable(func):
             raise ValueError("SnapFunctionField requires a callable 'func'.")
         self.func = func
@@ -1982,15 +2023,7 @@ class SnapFunctionField(SnapNotDatabaseField):
         self.safe_html = safe_html
         self.tab = tab
         self.row = row
-        # What the column cannot use. It used to be dropped silently — a typo such
-        # as show_in_fom=True, or searchable= (an editable-field flag), did nothing
-        # with no signal; snapadmin.W033 now names each one at startup.
-        extra_positional = (
-            (f"{len(args)} extra positional argument{'s' if len(args) > 1 else ''}",)
-            if args
-            else ()
-        )
-        self.unused_arguments: tuple[str, ...] = (*extra_positional, *sorted(kwargs))
+        self.help_text = help_text
         # Where the column sits among the model's fields on the change form: a
         # Django field takes ``Field.creation_counter`` and increments it, so the
         # value read here is the counter of the next field declared after this
@@ -2053,8 +2086,15 @@ class SnapStatusBadgeField(SnapFunctionField):
                 ],
             )
 
-    A value with no matching choice renders unstyled.
+    A value with no matching choice renders unstyled. It takes the computed
+    column's ``verbose_name``, ``show_in_list``, ``show_in_form``, ``tab``,
+    ``row`` and ``help_text``; any other argument raises ``TypeError``.
     """
+
+    _ACCEPTED_ARGUMENTS = (
+        "field_name, choices, verbose_name, style_arguments, show_in_list, show_in_form, "
+        "tab, row and help_text"
+    )
 
     def __init__(
         self,

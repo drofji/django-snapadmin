@@ -279,6 +279,10 @@ msgstr "Pos. klein geheel getal"
 msgid "Pos. Big Integer"
 msgstr "Pos. groot geheel getal"
 
+#: apps/shop/models.py
+msgid "Built from the text and integer fields."
+msgstr "Samengesteld uit het tekst- en gehele-getalveld."
+
 msgid "Computed Summary"
 msgstr "Berekende samenvatting"
 

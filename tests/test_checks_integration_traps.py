@@ -7,7 +7,8 @@ check`` message:
 * ``snapadmin.W023`` — backups configured, but switched off;
 * ``snapadmin.W024`` — ``env`` requested, but there is no env file to bundle;
 * ``snapadmin.W025`` — masked fields served by an admin that does not mask;
-* ``snapadmin.W026`` — ``admin_sections`` set, though nothing reads it.
+* ``snapadmin.E032`` — the removed ``admin_sections`` still set
+  (``tests/test_removed_deprecations.py``; it replaced ``W026``).
 """
 
 import pytest
@@ -348,33 +349,12 @@ class TestMaskedModelsUseMaskingAdmin:
         assert checks.check_masked_models_use_masking_admin(None) == []
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# W026 — admin_sections
-# ─────────────────────────────────────────────────────────────────────────────
-
-@pytest.mark.django_db
-class TestAdminSectionsDeprecated:
-    def test_a_registered_model_setting_it_is_warned(self, monkeypatch):
-        from demo.apps.shop.models import Product
-
-        monkeypatch.setattr(Product, "admin_sections", ["General"])
-
-        [message] = checks.check_admin_sections_deprecated(None)
-
-        assert message.id == "snapadmin.W026"
-        assert Product._meta.label in message.msg
-        assert "deprecated" in message.msg
-
-    def test_the_default_empty_list_is_silent(self):
-        assert checks.check_admin_sections_deprecated(None) == []
-
-
 def test_every_new_check_is_registered():
     for check in (
         checks.check_snap_model_manager_shadowing,
         checks.check_backup_configured_but_disabled,
         checks.check_backup_env_file_present,
         checks.check_masked_models_use_masking_admin,
-        checks.check_admin_sections_deprecated,
+        checks.check_admin_sections_removed,
     ):
         assert check in checks.ALL_CHECKS

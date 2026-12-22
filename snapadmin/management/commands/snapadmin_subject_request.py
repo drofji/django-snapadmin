@@ -65,6 +65,8 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Sequence
+from typing import Any, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
@@ -159,20 +161,22 @@ class Command(BaseCommand):
             )
         )
 
-        matches = self._collect_matches(identifier)
-        if not matches:
+        failed: list[str] = []
+        matches = self._collect_matches(identifier, failed)
+        if not matches and not failed:
             self.stdout.write("No rows matched this identifier in any subject-scoped model.")
             return
 
         if options["action"] == "export":
-            self._run_export(
+            failed += self._run_export(
                 matches,
+                unreadable=failed,
                 identifier=identifier,
                 operator=operator,
                 export_format=options["format"],
                 recipients=options["recipient"],
             )
-        else:
+        elif matches or options["confirm"]:
             from contextlib import ExitStack
 
             from snapadmin.tenancy import _background_context
@@ -183,9 +187,21 @@ class Command(BaseCommand):
             with ExitStack() as stack:
                 for model in matches:
                     stack.enter_context(_background_context(model, "subject_request"))
-                self._run_delete(
-                    matches, identifier=identifier, operator=operator, confirm=options["confirm"]
+                failed += self._run_delete(
+                    matches,
+                    identifier=identifier,
+                    operator=operator,
+                    confirm=options["confirm"],
+                    unreadable=failed,
                 )
+
+        if failed:
+            raise CommandError(
+                "This request is incomplete: Elasticsearch could not answer for "
+                + ", ".join(sorted(set(failed)))
+                + ". The subject's data may still be there — run it again once "
+                "Elasticsearch is reachable."
+            )
 
     # ------------------------------------------------------------------
 
@@ -209,13 +225,19 @@ class Command(BaseCommand):
             )
         return operator
 
-    def _collect_matches(self, identifier: str) -> dict:
+    def _collect_matches(self, identifier: str, failed: list[str] | None = None) -> dict:
         """Every registered model's rows matching ``identifier`` via its own
         ``subject_path`` — {model: [instance, ...]}. Includes the subject
         model itself (its subject_path always equals its subject_identifier,
-        the zero-hop case, #FUT4a)."""
+        the zero-hop case, #FUT4a).
+
+        ``failed`` receives the ``ES_ONLY`` models Elasticsearch could not answer
+        for: their rows are unknown, not absent."""
+        failed = [] if failed is None else failed
         from django.apps import apps
 
+        from snapadmin.es.errors import is_not_found
+        from snapadmin.models import EsQuerySet, EsStorageMode, SnapEsUnavailable
         from snapadmin.registry import get_model_meta, is_registered
         from snapadmin.tenancy import _background_context
 
@@ -230,7 +252,17 @@ class Command(BaseCommand):
             # it, and with no request there is no tenant bound — a tenant-scoped
             # model answered nothing, so the export and the erasure missed it (#EXT3r).
             with _background_context(model, "subject_request"):
-                rows = list(model._default_manager.filter(**{path: identifier}))
+                if get_model_meta(model, "es_storage_mode", None) != EsStorageMode.ES_ONLY:
+                    rows = list(model._default_manager.filter(**{path: identifier}))
+                else:
+                    # es_scan, not the manager: the manager stops at SNAPADMIN_ES_SEARCH_LIMIT.
+                    try:
+                        everything = EsQuerySet(model, list(cast(Any, model).es_scan()))
+                        rows = list(everything.filter(**{path: identifier}))
+                    except SnapEsUnavailable as exc:
+                        if not is_not_found(exc.__cause__):  # no index yet
+                            failed.append(model._meta.label)
+                        rows = []
             if rows:
                 matches[model] = rows
         return matches
@@ -240,12 +272,19 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     def _run_export(
-        self, matches: dict, *, identifier: str, operator, export_format: str, recipients: list[str]
-    ) -> None:
+        self,
+        matches: dict,
+        *,
+        unreadable: list[str],
+        identifier: str,
+        operator,
+        export_format: str,
+        recipients: list[str],
+    ) -> list[str]:
         from django.utils import timezone
 
         from snapadmin.exporting import _run_export_job, export_file_name, get_export_storage
-        from snapadmin.models import SnapExportJob, SnapadminAuditLog
+        from snapadmin.models import EsStorageMode, SnapadminAuditLog, SnapExportJob
         from snapadmin.tenancy import _background_context
 
         storage = get_export_storage()
@@ -257,7 +296,9 @@ class Command(BaseCommand):
             "files": [],
         }
 
+        failed: list[str] = []
         for model, rows in matches.items():
+            es_only = getattr(model, "es_storage_mode", None) == EsStorageMode.ES_ONLY
             path = _subject_path_for(model)
             job = SnapExportJob.objects.create(
                 app_label=model._meta.app_label,
@@ -270,7 +311,16 @@ class Command(BaseCommand):
             # job's own tenant is empty here, and default-deny would export nothing.
             _run_export_job(job.pk, _background_context(model, "subject_request"))
             job.refresh_from_db()
-            if job.status != SnapExportJob.Status.COMPLETED:
+            completed = job.status == SnapExportJob.Status.COMPLETED
+            exported = {job.total_rows, job.processed_rows} if es_only else {job.total_rows}
+            if es_only and (not completed or exported != {len(rows)}):
+                # Elasticsearch's part: finish the other models, then fail.
+                if completed:
+                    storage.delete(export_file_name(job))
+                self.stdout.write(self.style.ERROR(f"  FAILED {model._meta.label}: {job.error}"))
+                failed.append(model._meta.label)
+                continue
+            if not completed:
                 raise CommandError(f"Export of {model._meta.label} failed: {job.error}")
             if job.total_rows != len(rows):
                 # A subject's export that silently leaves rows out is worse than none.
@@ -289,6 +339,9 @@ class Command(BaseCommand):
             self.stdout.write(
                 self.style.SUCCESS(f"  EXPORTED {model._meta.label}: {len(rows)} row(s)")
             )
+
+        if unreadable or failed:
+            manifest["incomplete"] = sorted({*unreadable, *failed})
 
         manifest_name = (
             f"sar_manifest_{_identifier_fingerprint(identifier)}_{uuid.uuid4().hex}.json"
@@ -313,6 +366,7 @@ class Command(BaseCommand):
             changes={"files": {"old": None, "new": [f["file"] for f in manifest["files"]]}},
         )
         self.stdout.write(self.style.SUCCESS(f"\nManifest: {actual_name}"))
+        return failed
 
     def _encrypt_bundle(self, storage, manifest: dict, recipients: list[str]) -> None:
         from snapadmin.crypto import encrypt_stream
@@ -337,11 +391,19 @@ class Command(BaseCommand):
     # Deletion
     # ------------------------------------------------------------------
 
-    def _run_delete(self, matches: dict, *, identifier: str, operator, confirm: bool) -> None:
+    def _run_delete(
+        self,
+        matches: dict,
+        *,
+        identifier: str,
+        operator,
+        confirm: bool,
+        unreadable: Sequence[str] = (),
+    ) -> list[str]:
         from django.db import router
         from django.db.models.deletion import Collector, ProtectedError
 
-        from snapadmin.models import EsQuerySet, EsStorageMode
+        from snapadmin.models import EsQuerySet, EsStorageMode, SnapEsUnavailable
 
         db_matches = {}
         es_matches = {}
@@ -351,9 +413,7 @@ class Command(BaseCommand):
             else:
                 db_matches[model] = rows
 
-        report: dict[str, int] = {
-            model._meta.label: len(rows) for model, rows in es_matches.items()
-        }
+        report: dict[str, int] = {}
         collector = None
         if db_matches:
             first_model = next(iter(db_matches))
@@ -377,20 +437,23 @@ class Command(BaseCommand):
                     "Nothing was deleted. Resolve the blocking rows manually (delete or "
                     "reassign them) before retrying."
                 )
-                return
+                return []
             for model, objs in collector.data.items():
                 report[model._meta.label] = report.get(model._meta.label, 0) + len(objs)
         stored_files = _stored_files_of(collector) if collector is not None else []
 
         mode = "DRY RUN" if not confirm else "DELETED"
-        for label, count in sorted(report.items()):
+        planned = dict(report)
+        if not confirm:
+            planned.update({model._meta.label: len(rows) for model, rows in es_matches.items()})
+        for label, count in sorted(planned.items()):
             self.stdout.write(f"  {mode} {label}: {count} row(s)")
 
         if not confirm:
             # A count only: a stored file's name is often personal data itself.
             self.stdout.write(f"  DRY RUN files: {len(stored_files)}")
             self.stdout.write("\nDry run complete — no data was deleted. Pass --confirm to delete.")
-            return
+            return []
 
         if collector is not None:
             collector.delete()
@@ -403,21 +466,41 @@ class Command(BaseCommand):
                     "are not; remove them by hand: " + "; ".join(failed_files)
                 )
             )
+        failed: list[str] = []
         for model, rows in es_matches.items():
-            # EsQuerySet.filter() only ever matches flat field=value (no
-            # __in support), so the already-resolved instances are wrapped
-            # directly rather than re-filtered — see its own docstring.
-            EsQuerySet(model, rows).delete()
+            # The already-resolved instances are wrapped directly, not re-queried.
+            label = model._meta.label
+            try:
+                EsQuerySet(model, rows).delete()
+            except SnapEsUnavailable as exc:
+                self.stdout.write(self.style.ERROR(f"  FAILED {label}: {exc}"))
+                failed.append(label)
+                continue
+            report[label] = len(rows)
+            self.stdout.write(f"  DELETED {label}: {len(rows)} row(s)")
 
-        self._record_deletion_audit(operator, identifier, report, files_deleted=deleted_files)
+        self._record_deletion_audit(
+            operator,
+            identifier,
+            report,
+            files_deleted=deleted_files,
+            failed=sorted({*unreadable, *failed}),
+        )
         self.stdout.write(
             self.style.SUCCESS(
                 f"\nDeleted {sum(report.values())} row(s) across {len(report)} model(s)."
             )
         )
+        return failed
 
     def _record_deletion_audit(
-        self, operator, identifier: str, report: dict[str, int], *, files_deleted: int = 0
+        self,
+        operator,
+        identifier: str,
+        report: dict[str, int],
+        *,
+        files_deleted: int,
+        failed: list[str],
     ) -> None:
         from snapadmin.models import SnapadminAuditLog
 
@@ -436,6 +519,7 @@ class Command(BaseCommand):
             changes={
                 "models_deleted": {"old": None, "new": report},
                 "files_deleted": {"old": None, "new": files_deleted},
+                **({"models_failed": {"old": None, "new": failed}} if failed else {}),
             },
         )
 

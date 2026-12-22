@@ -229,8 +229,8 @@ Key protections:
   full passes), because a single pass can serialise nesting the next parse rewrites — so sanitizing
   on write and again on render agree, and re-saving an unchanged value changes nothing.
 - **Sanitization fails closed if `nh3` cannot be imported.** `nh3` is currently a required core
-  dependency, so this cannot happen in a released install today; the guard exists as defense in depth
-  ahead of a planned future release that moves `nh3` behind an optional extra. Both call sites — the
+  dependency and stays one (the sanitizer must never be missing), so this cannot happen in a normal
+  install; the guard exists as defense in depth. Both call sites — the
   field's `pre_save()` on write and the changelist display on render — go through one choke point,
   `sanitize.sanitize_html()`, which raises `ImproperlyConfigured` the moment the default nh3 sanitizer
   would run and `nh3` is unavailable, stopping the write or the render rather than letting unsanitized
@@ -326,15 +326,26 @@ Key protections:
   whether what appears is raw or starred) and also removes a permission-denied field from
   `?field=`/`?ordering=`/`?search=` — the same oracle-prevention rule masking already follows; GraphQL's
   `search` argument uses the identical field set (since 0.1.0b11 — before, it searched every admin
-  search field, masked ones included). Wired into REST and GraphQL; the admin form and background export are a tracked follow-up, not silently
-  unguarded — until they ship, treat a field's `api_field_permissions` rule as REST/GraphQL-only.
+  search field, masked ones included). The same set applies when the search is routed to Elasticsearch
+  (`DUAL`/`ES_ONLY`) and to its database fallback; before the current release those searched every
+  field. Code of your own calling `es_search()` for a restricted caller narrows it with `fields=`. It holds
+  on REST, GraphQL, the background export (`filters` keys and columns, header included, judged for the
+  requesting user when the job runs; no or an inactive requester reads no guarded column) and the
+  Django admin: generated admins, SnapAdmin's inlines and any `ModelAdmin` with
+  `PIIMaskingAdminMixin` leave an unreadable field out of the list, form, search, filters, lookups,
+  ordering, history and audit diffs, and show a read-only-for-you field read-only. Not covered: what
+  the project's own code prints (`__str__`, computed columns and display methods not tied to the field
+  by `admin_order_field`), a hand-written admin or inline without the mixin, and the
+  `snapadmin_audit_export` command, which has no viewer.
 
 ### Data protection & auditability
 - **PII masking** — `SNAPADMIN_MASKED_FIELDS` masks configured fields in the admin, the REST API and
   GraphQL for users without PII-view permission; masked fields are also dropped from the change form
   for those users. A masked field is masked identically whether it is read over REST or GraphQL, and
   the same masking now covers every other output path a masked field could otherwise leak through: the
-  async export (`POST /api/exports/`, masked unless the requesting user holds PII access; a masked
+  admin's search, autocomplete, list filters, `?field=value` lookups and date drill-down (generated
+  and built-in admins; a hand-written `ModelAdmin` using `PIIMaskingAdminMixin` masks its columns but
+  is not covered by this), the async export (`POST /api/exports/`, masked unless the requesting user holds PII access; a masked
   field is also rejected as an export `filters` key, since a match/no-match on `job.total_rows` is
   itself an oracle), the audit trail's `changes` diff (masked in the admin display and in
   `snapadmin_audit_export` unless `--reveal-pii` is passed), each audit row's object label
@@ -342,7 +353,7 @@ Key protections:
   field it is replaced by `"<Model> #<pk>"` in the audit changelist, change form, search, timeline
   and export for anyone who may not read *every* masked field of that model raw, and is not
   searchable for them), Django's own admin history message (a masked field's before/after values
-  are stored masked there, since that text is shown to anyone who may view the object), and the auto-generated REST
+  are stored masked there, since that text is shown to anyone who may view the object) — inline rows included; inline lines written before 0.1.0b12 stay raw, and the auto-generated REST
   filter/ordering/search parameters — a masked field is excluded from `?field=`, `?ordering=field`
   and `?search=` for a caller without PII access, so match/no-match, sort order or search hits can't
   be used as an oracle to recover the value a masked response body never reveals raw. With
@@ -504,6 +515,15 @@ Key protections:
   name — intact and the purge retryable, raising `SnapPurgeError` instead of silently continuing), and
   a path still referenced by another live row outside the purge is never deleted. `dry_run=True`
   deletes nothing, including files.
+- **Retention on plain `@snap_model` models is opt-in per model.** Only the decorator's
+  `data_retention_days` / `data_retention_date_field` keywords enable it — never a class attribute, a
+  parent's keywords or a `SNAPADMIN_DATA_RETENTION_*` setting — and an invalid configuration deletes
+  nothing. Deletion is permanent and includes rows a custom manager hides (soft-deleted ones); a
+  `tenant_scoped` model is purged across all tenants.
+- **Export files stay out of served directories.** The default `SNAPADMIN_EXPORT_DIR` is
+  `BASE_DIR/snapadmin_exports` (mode `0700`), and `snapadmin.W039` warns when the directory is inside
+  `MEDIA_ROOT` or `STATIC_ROOT`. Before 0.1.0b12 the default was under `MEDIA_ROOT`; files left there are
+  still served by the download endpoint and purged, but remain reachable by URL until deleted.
 - **Export/reindex job housekeeping is opt-in** (`SNAPADMIN_EXPORT_RETENTION_DAYS`, unset by default)
   — unlike the two retention sweeps above, this one deletes files (a downloaded report, an archival
   export) a project may want to keep, so it needs an explicit setting rather than an on-by-default
@@ -765,6 +785,10 @@ Key protections:
   declaration cannot actually be enforced — no resolvable tenant field, or the model is registered via
   `@snap_model` rather than subclassing `SnapModel` (the scoping hook lives in `SnapModel`'s
   `EsManager`, never a plain registered model's default manager).
+- **A model that forgot `tenant_scoped` is reported only when you ask** — set
+  `SNAPADMIN_TENANT_MODEL = "app.Model"` and `snapadmin.W040` names registered models with a direct
+  `ForeignKey`/`OneToOneField` to it and no declaration (`tenant_scoped = False` opts out). Indirect
+  relations are not seen.
 - **A `NULL` tenant value is unassigned data, not shared data** — it matches no tenant's filter, by
   ordinary SQL equality semantics, so it is invisible to every tenant until something assigns it,
   never a fallback any caller can reach.

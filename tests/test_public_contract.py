@@ -194,7 +194,6 @@ def test_snapmodel_attribute_defaults():
         "css_admin_files": [],
         "admin_overrides": {},
         "snap_inlines": [],
-        "admin_sections": [],
         "admin_tabs": [],
         "compressed_fields": False,
         "warn_unsaved_form": True,
@@ -295,8 +294,8 @@ def _params(func) -> list[str]:
 def test_search_method_signatures():
     from snapadmin.models import SnapModel
 
-    assert _params(SnapModel.es_search) == ["query_string", "limit"]
-    assert _params(SnapModel.snap_search) == ["query_string", "limit"]
+    assert _params(SnapModel.es_search) == ["query_string", "limit", "fields"]
+    assert _params(SnapModel.snap_search) == ["query_string", "limit", "fields"]
     assert _params(SnapModel.es_filter) == ["query_string", "limit", "db_fallback", "terms"]
     assert _params(SnapModel.es_aggregate) == ["fields", "size", "query_string", "db_fallback", "terms"]
     assert _params(SnapModel.es_count) == ["query_string", "db_fallback", "terms"]
@@ -315,11 +314,12 @@ def test_snap_model_decorator_signature():
     """The decorator's keywords *are* its API — dropping one breaks a user's model.
 
     Keyword-only and deliberately limited to the settings a plain model actually
-    honours: no ``es_*``/``data_retention_*`` keywords, because ``@snap_model``
-    attaches none of the machinery that would act on them. ``subject_path``/
+    honours: no ``es_*`` keywords, because ``@snap_model`` attaches none of the
+    machinery that would act on them. ``data_retention_*`` (#RFC1g row 2) attach
+    the retention purge. ``subject_path``/
     ``is_data_subject``/``subject_identifier`` (#FUT4a/#FUT4b) are pure registry
     metadata — no runtime machinery needed — so they *are* accepted here, unlike
-    the ``es_*``/``data_retention_*`` families. ``shard_key`` (#SHARD1e) is the
+    the ``es_*`` family. ``shard_key`` (#SHARD1e) is the
     same shape of exception: pure registry metadata read by
     ``snapadmin.sharding.router.SnapAdminRouter``, no runtime machinery attached
     by the decorator itself.
@@ -331,6 +331,12 @@ def test_snap_model_decorator_signature():
         "api_http_method_names", "api_filter_lookups", "api_default_text_lookups",
         "api_json_filters", "offline_mode", "offline_cache_limit", "search_fields",
         "subject_path", "is_data_subject", "subject_identifier", "shard_key",
+        "data_retention_days", "data_retention_field", "data_retention_files",
+        "data_retention_date_field",
+        "admin_enabled", "admin_read_only", "admin_list_display_pk", "admin_tabs",
+        "snap_inlines", "admin_mixins", "js_admin_files", "css_admin_files",
+        "compressed_fields", "warn_unsaved_form", "list_filter_submit", "list_per_page",
+        "list_max_show_all", "show_full_result_count",
     ]
     assert all(
         param.kind is inspect.Parameter.KEYWORD_ONLY
@@ -344,7 +350,7 @@ def test_snap_property_signature():
     from snapadmin.models import snap_property
 
     assert _params(snap_property) == [
-        "verbose_name", "show_in_list", "show_in_form", "safe_html", "tab", "row",
+        "verbose_name", "show_in_list", "show_in_form", "safe_html", "tab", "row", "help_text"
     ]
     assert all(
         param.kind is inspect.Parameter.KEYWORD_ONLY
@@ -485,7 +491,10 @@ def test_snap_field_deconstruct_round_trips_required():
 def test_backup_signatures_and_defaults():
     from snapadmin.backup import get_backup_config, run_backup
 
-    assert _params(run_backup) == ["destinations", "config"]
+    # ``ad_hoc`` and ``label`` are optional additions; their defaults keep the old behaviour.
+    assert _params(run_backup) == ["destinations", "config", "ad_hoc", "label"]
+    assert inspect.signature(run_backup).parameters["ad_hoc"].default is False
+    assert inspect.signature(run_backup).parameters["label"].default is None
     config = get_backup_config()
     assert config.enabled is False          # backups are strictly opt-in
     assert config.keep == 7

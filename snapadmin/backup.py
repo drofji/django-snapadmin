@@ -324,7 +324,43 @@ def _copy_mysql_into(db: dict, writer: IO[bytes]) -> None:
         raise BackupError(f"mysqldump failed: {stderr_output.decode(errors='replace')}")
 
 
-def create_db_dump(target_dir: Path, *, alias: str = "default", label: str | None = None) -> Path:
+#: A user's run label (``--label``) sits between ``+`` signs, a character the
+#: label itself and SnapAdmin's part prefixes never contain: retention drops the
+#: segment again, so a label never opens a part of its own, and one that reads
+#: like a shard name stays apart from that shard's files.
+_RUN_LABEL_SEGMENT_RE = re.compile(r"\+[A-Za-z0-9_][A-Za-z0-9._-]{0,39}\+")
+_RUN_LABEL_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,39}")
+
+
+def _run_label_segment(run_label: str | None) -> str:
+    """The filename segment for ``run_label``; ``""`` without one."""
+    if run_label is None:
+        return ""
+    # A run timestamp inside the label would be read as the file's own.
+    if not _RUN_LABEL_RE.fullmatch(run_label) or re.search(r"\d{8}-\d{6}", run_label):
+        raise BackupError(
+            f"Invalid backup label {run_label!r}: use 1-40 characters from A-Z a-z 0-9 . _ -, "
+            "not starting with '.' or '-' and without a YYYYMMDD-HHMMSS timestamp."
+        )
+    return f"+{run_label}+"
+
+
+def _unlabelled(name: str) -> str:
+    return _RUN_LABEL_SEGMENT_RE.sub("", name)
+
+
+def _time_order(name: str) -> tuple[str, str]:
+    """Sort key: chronological within one part, whatever the run labels say."""
+    return _unlabelled(name), name
+
+
+def create_db_dump(
+    target_dir: Path,
+    *,
+    alias: str = "default",
+    label: str | None = None,
+    run_label: str | None = None,
+) -> Path:
     """Produce a gzip-compressed dump of the ``alias`` database in target_dir.
 
     ``label`` (unset by default — the plain, unsharded filename, unchanged)
@@ -332,12 +368,16 @@ def create_db_dump(target_dir: Path, *, alias: str = "default", label: str | Non
     primary among several, so two shards backed up in the same run never
     collide on the same timestamped name — see
     :func:`build_backup_bundle`'s sharded branch and :func:`_shard_primary_targets`.
+
+    ``run_label`` is the operator's own tag (``--label``), written as
+    ``+<run_label>+`` before the timestamp; retention ignores it.
     """
     db = settings.DATABASES[alias]
     engine = db["ENGINE"]
     stamp = timezone.now().strftime("%Y%m%d-%H%M%S")
     target_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{BACKUP_PREFIX}{label}-" if label else BACKUP_PREFIX
+    prefix += _run_label_segment(run_label)
 
     if "sqlite" in engine:
         out = target_dir / f"{prefix}{stamp}.sqlite3.gz"
@@ -446,19 +486,21 @@ def create_encrypted_db_dump(
     *,
     alias: str = "default",
     label: str | None = None,
+    run_label: str | None = None,
 ) -> Path:
     """Like :func:`create_db_dump`, but gzip-then-AGE-encrypted in one stream.
 
     Requires ``config.age_recipients`` to be non-empty (checked by the caller,
     which is what decides whether to call this function or the plain one at
-    all — see :func:`run_backup`). ``alias``/``label`` mean exactly what they
-    mean on :func:`create_db_dump`.
+    all — see :func:`run_backup`). ``alias``/``label``/``run_label`` mean exactly
+    what they mean on :func:`create_db_dump`.
     """
     db = settings.DATABASES[alias]
     engine = db["ENGINE"]
     stamp = timezone.now().strftime("%Y%m%d-%H%M%S")
     target_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{BACKUP_PREFIX}{label}-" if label else BACKUP_PREFIX
+    prefix += _run_label_segment(run_label)
 
     if "sqlite" in engine:
         _sqlite_source_path(db)  # validate early, before the pipe thread starts
@@ -665,7 +707,12 @@ def sha256_file(path: Path) -> str:
 
 
 def write_manifest(
-    target_dir: Path, config: BackupConfig, stamp: str, parts: dict[str, Path]
+    target_dir: Path,
+    config: BackupConfig,
+    stamp: str,
+    parts: dict[str, Path],
+    *,
+    run_label: str | None = None,
 ) -> Path:
     """Write the always-unencrypted manifest.json sidecar for one backup run.
 
@@ -675,7 +722,7 @@ def write_manifest(
     (so a truncated upload is caught before any decrypt attempt), versions,
     timestamp, and the full recipient list (public keys, safe to print).
     """
-    manifest_name = f"{PART_PREFIXES['manifest']}{stamp}.json"
+    manifest_name = f"{PART_PREFIXES['manifest']}{_run_label_segment(run_label)}{stamp}.json"
     manifest = {
         "snapadmin_version": __version__,
         "django_version": django.get_version(),
@@ -693,12 +740,14 @@ def write_manifest(
         "restore_hint": f"python manage.py snapadmin_restore {manifest_name}"
         + (" --identity <path-to-identity-file>" if config.age_recipients else ""),
     }
-    out = target_dir / f"{PART_PREFIXES['manifest']}{stamp}.json"
+    out = target_dir / manifest_name
     out.write_text(json.dumps(manifest, indent=2, sort_keys=True))
     return out
 
 
-def build_backup_bundle(target_dir: Path, config: BackupConfig) -> dict[str, Path]:
+def build_backup_bundle(
+    target_dir: Path, config: BackupConfig, *, run_label: str | None = None
+) -> dict[str, Path]:
     """Produce every part named in config.include, plus the manifest.
 
     Returns a dict keyed by part name to the produced file. A part whose
@@ -715,6 +764,7 @@ def build_backup_bundle(target_dir: Path, config: BackupConfig) -> dict[str, Pat
     check_env_requires_encryption(config)  # fail closed before any part is built
     stamp = timezone.now().strftime("%Y%m%d-%H%M%S")
     target_dir.mkdir(parents=True, exist_ok=True)
+    labelled: dict[str, str] = {} if run_label is None else {"run_label": run_label}
 
     parts: dict[str, Path] = {}
     for name in config.include:
@@ -723,16 +773,18 @@ def build_backup_bundle(target_dir: Path, config: BackupConfig) -> dict[str, Pat
             if shard_targets:
                 for shard_name, alias in shard_targets:
                     dump = (
-                        create_encrypted_db_dump(target_dir, config, alias=alias, label=shard_name)
+                        create_encrypted_db_dump(
+                            target_dir, config, alias=alias, label=shard_name, **labelled
+                        )
                         if config.age_recipients
-                        else create_db_dump(target_dir, alias=alias, label=shard_name)
+                        else create_db_dump(target_dir, alias=alias, label=shard_name, **labelled)
                     )
                     parts[f"db.{shard_name}"] = dump
             else:
                 dump = (
-                    create_encrypted_db_dump(target_dir, config)
+                    create_encrypted_db_dump(target_dir, config, **labelled)
                     if config.age_recipients
-                    else create_db_dump(target_dir)
+                    else create_db_dump(target_dir, **labelled)
                 )
                 parts["db"] = dump
         elif name == "media":
@@ -748,7 +800,7 @@ def build_backup_bundle(target_dir: Path, config: BackupConfig) -> dict[str, Pat
                 f"Unknown SNAPADMIN_BACKUP_INCLUDE part: {name!r} (expected one of {BACKUP_PARTS})."
             )
 
-    manifest = write_manifest(target_dir, config, stamp, parts)
+    manifest = write_manifest(target_dir, config, stamp, parts, run_label=run_label)
     parts["manifest"] = manifest
     return parts
 
@@ -778,7 +830,7 @@ def _part_prefix_for(name: str) -> str:
     name that (unexpectedly) carries no recognisable timestamp, preserving
     today's only-`db`-exists behaviour exactly.
     """
-    match = _STAMP_SUFFIX_RE.match(name)
+    match = _STAMP_SUFFIX_RE.match(_unlabelled(name))
     return match.group(1) if match else BACKUP_PREFIX
 
 
@@ -823,7 +875,7 @@ def _select_stale(names: Iterable[str], policy: _RetentionPolicy) -> list[str]:
     backup, the one just written included. A name with no readable timestamp
     takes part in ``keep_last`` only.
     """
-    ordered = sorted(set(names))
+    ordered = sorted(set(names), key=_time_order)
     if not ordered:
         return []
     kept = set(ordered[-max(policy.keep_last, 1) :])
@@ -860,7 +912,7 @@ def _of_part(names: Iterable[str], prefix: str, strip: str = "") -> list[str]:
         # own prefix is exactly this part's. A name with no run timestamp (a manual
         # copy, a foreign file of a shared directory) is never this part's backup:
         # retention neither deletes it nor lets it take a kept slot.
-        match = _STAMP_SUFFIX_RE.match(name[len(strip) :])
+        match = _STAMP_SUFFIX_RE.match(_unlabelled(name[len(strip) :]))
         if match is not None and match.group(1) == prefix:
             of_part.append(name)
     return of_part
@@ -1572,6 +1624,45 @@ def _active_destinations(config: BackupConfig) -> list[str]:
     return active
 
 
+#: State-file key for ``--ad-hoc`` runs, ``{destination: ISO time}``. Kept apart
+#: from the per-destination entries, which alone decide what is due.
+_AD_HOC_KEY = "ad_hoc"
+
+
+def _overdue_destinations(config: BackupConfig, due: list[str]) -> list[str]:
+    """Destinations skipped as not due although their last backup is too old.
+
+    Logs ``backup_overdue`` for each. "Too old" is older than the interval plus
+    ``DUE_GRACE_FRACTION``; an ``--ad-hoc`` backup counts, being a real one. A
+    destination that never succeeded has no schedule entry and is therefore due.
+    """
+    state = _load_state(config)
+    now = timezone.now()
+    overdue = []
+    for dest in _active_destinations(config):
+        if dest in due:
+            continue
+        last_run, _ = _state_times(state.get(dest))
+        times = [
+            datetime.fromisoformat(value)
+            for value in (last_run, state.get(_AD_HOC_KEY, {}).get(dest))
+            if value
+        ]
+        if not times:
+            continue
+        every_hours = getattr(config, _INTERVAL_ATTRS[dest])
+        age = now - max(times)
+        if age > timedelta(hours=every_hours) * (1 + DUE_GRACE_FRACTION):
+            overdue.append(dest)
+            logger.warning(
+                "backup_overdue",
+                destination=dest,
+                age_hours=round(age.total_seconds() / 3600, 2),
+                interval_hours=every_hours,
+            )
+    return overdue
+
+
 def due_destinations(config: BackupConfig | None = None) -> list[str]:
     """Active destinations whose per-destination interval has elapsed."""
     config = config or get_backup_config()
@@ -1610,7 +1701,13 @@ def _log_backup_outcome(status: str, **fields: Any) -> None:
     log(marker, task="run_db_backups", **fields)
 
 
-def run_backup(destinations: list[str], *, config: BackupConfig | None = None) -> dict:
+def run_backup(
+    destinations: list[str],
+    *,
+    config: BackupConfig | None = None,
+    ad_hoc: bool = False,
+    label: str | None = None,
+) -> dict:
     """Build one backup bundle and ship every part of it to the given destinations.
 
     Per-destination failures are logged and reported in the summary — one
@@ -1630,15 +1727,20 @@ def run_backup(destinations: list[str], *, config: BackupConfig | None = None) -
     of returning** — that total-failure case is the one a monitor watching
     Celery task status must be able to see, and a return value it can also
     read as "backed up" would defeat the point (#OPS2b).
+
+    ``ad_hoc`` leaves the schedule alone: the run is noted under its own state
+    key, so planned runs stay due when they were. ``label`` tags the database
+    dump and manifest file names; an invalid one raises :class:`BackupError`.
     """
     config = config or get_backup_config()
+    _run_label_segment(label)  # refuse a bad label before anything is written
     results: dict[str, str] = {}
     failed_destinations: list[str] = []
 
     staging = Path(tempfile.mkdtemp(prefix="snapadmin-backup-"))
     try:
         try:
-            parts = build_backup_bundle(staging, config)
+            parts = build_backup_bundle(staging, config, run_label=label)
         except BackupError as exc:
             logger.error("db_backup_dump_failed", error=str(exc))
             _log_backup_outcome("failed", reason=str(exc))
@@ -1668,7 +1770,10 @@ def run_backup(destinations: list[str], *, config: BackupConfig | None = None) -
                         part=part_name,
                         location=locations[part_name],
                     )
-                state[dest] = _next_state_entry(state.get(dest), dest, config)
+                if ad_hoc:
+                    state.setdefault(_AD_HOC_KEY, {})[dest] = timezone.now().isoformat()
+                else:
+                    state[dest] = _next_state_entry(state.get(dest), dest, config)
                 results[dest] = locations[primary_part]
             except Exception as exc:
                 results[dest] = f"error: {exc}"
@@ -1696,8 +1801,12 @@ def run_backup(destinations: list[str], *, config: BackupConfig | None = None) -
     }
 
 
-def run_due_backups() -> dict:
-    """Back up to every destination whose interval has elapsed (Beat/cron hook)."""
+def run_due_backups(*, label: str | None = None) -> dict:
+    """Back up to every destination whose interval has elapsed (Beat/cron hook).
+
+    The summary gains ``overdue: [destinations]`` when one was skipped as not due
+    although its last backup is older than its interval.
+    """
     config = get_backup_config()
     if not config.enabled:
         _log_backup_outcome("disabled")
@@ -1709,7 +1818,16 @@ def run_due_backups() -> dict:
             "failed": [],
         }
     due = due_destinations(config)
+    overdue = _overdue_destinations(config, due)
+    extra = {"overdue": overdue} if overdue else {}
     if not due:
         _log_backup_outcome("noop")
-        return {"ran": False, "reason": "not_due", "results": {}, "status": "noop", "failed": []}
-    return run_backup(due, config=config)
+        return {
+            "ran": False,
+            "reason": "not_due",
+            "results": {},
+            "status": "noop",
+            "failed": [],
+            **extra,
+        }
+    return {**run_backup(due, config=config, label=label), **extra}

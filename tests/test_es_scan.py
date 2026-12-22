@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import override_settings
 
+from snapadmin.es import SnapEsUnavailable
 from demo.apps.shop.models import Product, SearchLog
 
 
@@ -183,12 +184,13 @@ class TestEsScanFallback:
     def test_es_only_yields_nothing_when_es_disabled(self):
         assert list(SearchLog.es_scan()) == []
 
-    def test_es_only_yields_nothing_on_es_error(self):
+    def test_es_only_raises_on_es_error(self):
         es = MagicMock()
         es.search.side_effect = RuntimeError("es down")
         with override_settings(ELASTICSEARCH_ENABLED=True), \
                 patch.object(SearchLog, "get_es_client", return_value=es):
-            assert list(SearchLog.es_scan()) == []
+            with pytest.raises(SnapEsUnavailable):
+                list(SearchLog.es_scan())
 
     def test_dual_stops_without_restarting_if_es_fails_mid_stream(self):
         # If ES dies *after* a document was already yielded, the scan must not

@@ -172,12 +172,12 @@ class TestEsOnlyUnaffected:
         # No table → nothing to fall back to → still an empty result, never a raise.
         assert SearchLog.es_count(results_count=0, db_fallback=False) == 0
 
-    def test_es_only_filter_returns_empty_not_raise_on_error(self):
+    def test_es_only_filter_raises_on_error_whatever_db_fallback(self):
         es, _ = _es_raising()
         with override_settings(ELASTICSEARCH_ENABLED=True), \
                 patch.object(SearchLog, "get_es_client", return_value=es):
-            result = SearchLog.es_filter(results_count=0, db_fallback=False)
-        assert list(result) == []
+            with pytest.raises(SnapEsUnavailable):
+                SearchLog.es_filter(results_count=0, db_fallback=True)
 
     def test_es_only_scan_yields_nothing_not_raise(self):
         with override_settings(SNAPADMIN_ES_DB_FALLBACK=False):

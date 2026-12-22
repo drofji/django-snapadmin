@@ -2,7 +2,7 @@
 snapadmin/api/exceptions.py
 
 Make a Django ``ValidationError`` raised on an API write path answer as a 400
-instead of escaping as a 500 (#EXT1k).
+instead of escaping as a 500 (#EXT1k), and ``SnapEsUnavailable`` as a 503.
 
 Django Rest Framework only understands its **own** exception hierarchy. A
 ``django.core.exceptions.ValidationError`` — what ``Model.clean()``,
@@ -29,11 +29,29 @@ from typing import TYPE_CHECKING, Any
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import exceptions as drf_exceptions
 
+from snapadmin.es.errors import SnapEsUnavailable
+from snapadmin.logging_config import get_logger
+
 if TYPE_CHECKING:  # pragma: no cover - import cycle, see below
     from rest_framework.response import Response
     from rest_framework.views import APIView as _ViewBase
 else:
     _ViewBase = object
+
+logger = get_logger(__name__)
+
+
+class _SearchBackendUnavailable(drf_exceptions.APIException):
+    status_code = 503
+    default_detail = "The storage backend is unavailable; the request was not completed."
+    default_code = "service_unavailable"
+
+
+def _as_unavailable(exc: SnapEsUnavailable) -> _SearchBackendUnavailable:
+    """A 503 that says nothing about the cluster; the cause goes to the log."""
+    logger.warning("api_es_unavailable", error=str(exc), cause=str(exc.__cause__))
+    return _SearchBackendUnavailable()
+
 
 # ``rest_framework.views`` and ``rest_framework.serializers`` are imported inside
 # the functions below, not here. This module is reached while DRF is still
@@ -89,6 +107,8 @@ def snap_exception_handler(exc: Exception, context: dict[str, Any]) -> "Response
 
     if isinstance(exc, DjangoValidationError):
         exc = as_drf_validation_error(exc)
+    elif isinstance(exc, SnapEsUnavailable):
+        exc = _as_unavailable(exc)
     return drf_exception_handler(exc, context)
 
 
@@ -112,3 +132,5 @@ class DjangoValidationErrorMixin(_ViewBase):
             return super().handle_exception(exc)
         except DjangoValidationError as unhandled:
             return super().handle_exception(as_drf_validation_error(unhandled))
+        except SnapEsUnavailable as unhandled:
+            return super().handle_exception(_as_unavailable(unhandled))

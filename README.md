@@ -131,6 +131,7 @@ from snapadmin import snap_model
     api_exclude_fields=["cost_price"],    # never leaves the server
     search_fields=["name"],               # what ?search= matches on
     subject_path=None,                    # no personal data here — snapadmin.E011 asks every model
+    admin_enabled=True,                   # opt in to the generated admin
 )
 class Product(models.Model):
     name       = models.CharField(max_length=200)
@@ -140,10 +141,13 @@ class Product(models.Model):
 
 You get the REST API (`/api/models/<app_label>/Product/`, documented at `/api/docs/`), GraphQL
 with the `[graphql]` extra, the offline endpoints, the system checks and the `snapadmin-info`
-inventory. You keep **your own** `ModelAdmin` — the parts that need `SnapModel`'s machinery
-(Elasticsearch mirroring, the retention purge, the generated admin) skip a decorated model rather
-than half-work — so the decorator reads `search_fields` from its own keyword, not from field
-flags. When you later move a model onto `SnapModel`, `snap_field()` gives a field you already have
+inventory. With `admin_enabled=True` you also get the
+[generated admin](https://drofji.github.io/django-snapadmin/#plain-admin) (masking, field guards,
+audit trail); without it you keep **your own** `ModelAdmin`. Elasticsearch mirroring needs
+`SnapModel`, and `?search=` reads the decorator's `search_fields`. The retention purge is opt-in:
+`@snap_model(data_retention_days=365, data_retention_field="counted_at")`
+[**permanently deletes**](https://drofji.github.io/django-snapadmin/#retention-plain) older rows.
+When you later move a model onto `SnapModel`, `snap_field()` gives a field you already have
 (a `django-money` or `phonenumber_field` column) the Snap flags without changing its class, and
 bare, wrapped and `Snap*Field` fields mix freely in one class body.
 [Which capability lives where, side by side](https://drofji.github.io/django-snapadmin/#two-ways) ·
@@ -480,7 +484,8 @@ supported-versions row and the production-hardening checklist.
 See [CONTRIBUTING.md](https://github.com/drofji/django-snapadmin/blob/main/CONTRIBUTING.md). The
 suite lives at [`tests/`](https://github.com/drofji/django-snapadmin/tree/main/tests) and must stay
 green with 100% line and branch coverage on `snapadmin/`; `pytest` runs it. The sdist carries the
-suite too, so an installed version can be held to the same checks without cloning. Regression tests
+suite too, so an installed version can be held to the same checks without cloning
+([how to run it against your own environment](https://drofji.github.io/django-snapadmin/#testing-sdist)). Regression tests
 live next to the subsystem they cover (`tests/test_fields.py`, `tests/test_pii_masking.py`, …) —
 check there before filing a bug that might already be covered. How the suite is designed — the
 mistake-proofing guards, the four-step bug-fix protocol, mutation testing and the tests that check

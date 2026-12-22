@@ -39,6 +39,12 @@ Design notes
   filesystems (S3, GCS, shared network storage, …).
 * **Cancellable** — before each chunk the job's status is re-read; once it flips
   to ``cancelled`` the writer stops and leaves the partial file in place.
+* **ES_ONLY models** — such a model has no table, so its rows are streamed with
+  ``es_scan`` (no ``SNAPADMIN_ES_SEARCH_LIMIT`` cap). Only the stored columns
+  are written: the primary key and the mapped, unencrypted fields. A filter is an
+  exact value of one of them, or ``pk``/``id`` (``__in``); any other fails the
+  job. ``es_scan`` cannot be resumed, so a re-dispatched job starts over, and a
+  failed one (an outage, Elasticsearch switched off) leaves no file.
 * **PII-aware** — ``SNAPADMIN_MASKED_FIELDS`` values are masked (see
   :mod:`snapadmin.masking`) unless the job's ``requested_by`` holds PII
   access, mirroring the REST serializer so an export can't be used to bypass
@@ -70,7 +76,9 @@ import os
 import re
 from contextlib import AbstractContextManager
 from decimal import Decimal
-from typing import Any, Iterator, Protocol, cast
+from functools import partial
+from itertools import islice
+from typing import Any, Callable, Iterator, Protocol, cast
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -79,9 +87,19 @@ from django.core.files.storage import FileSystemStorage, Storage
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
+from snapadmin.audit import field_is_encrypted
 from snapadmin.conf import get_setting
+from snapadmin.es.errors import SnapEsUnavailable
+from snapadmin.es.queryset import _PK_LOOKUPS, _matches
+from snapadmin.es.storage import EsStorageMode
 from snapadmin.logging_config import get_logger
-from snapadmin.masking import get_masked_fields, mask_field, user_can_view_pii
+from snapadmin.masking import (
+    _field_rules,
+    _unreadable_path,
+    get_masked_fields,
+    mask_field,
+    user_can_view_pii,
+)
 
 logger = get_logger(__name__)
 
@@ -110,37 +128,98 @@ def export_retention_days() -> int | None:
     return days if days > 0 else None
 
 
+#: Directory name of the default export location — and of the pre-0.1.0b12 one.
+_EXPORT_DIR_NAME = "snapadmin_exports"
+
+
+def _effective_export_dir() -> str:
+    """The configured or default export directory, without creating it."""
+    configured = get_setting("SNAPADMIN_EXPORT_DIR", "")
+    if configured:
+        return str(configured)
+    base = getattr(settings, "BASE_DIR", None) or os.getcwd()
+    return os.path.join(str(base), _EXPORT_DIR_NAME)
+
+
 def export_dir() -> str:
     """Directory the (local) working export files are written to, created if missing.
 
+    ``SNAPADMIN_EXPORT_DIR``, or else ``BASE_DIR/snapadmin_exports`` (the current
+    working directory when the project has no ``BASE_DIR``), created with mode
+    ``0o700``. Never ``MEDIA_ROOT``: a project serving its media would publish
+    every export by URL (``snapadmin.W039``).
+
     This is also the location of the default :func:`get_export_storage` backend,
     so with no ``SNAPADMIN_EXPORT_STORAGE`` configured the working file and the
-    published file are one and the same — preserving the historical local-disk
-    behavior with zero configuration.
+    published file are one and the same.
     """
-    configured = get_setting("SNAPADMIN_EXPORT_DIR", "")
-    if not configured:
-        base = getattr(settings, "MEDIA_ROOT", "") or os.getcwd()
-        configured = os.path.join(str(base), "snapadmin_exports")
-    configured = str(configured)
-    os.makedirs(configured, exist_ok=True)
-    return configured
+    path = _effective_export_dir()
+    if get_setting("SNAPADMIN_EXPORT_DIR", ""):
+        os.makedirs(path, exist_ok=True)
+    else:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+class _DefaultExportStorage(FileSystemStorage):
+    """The default export storage, which still sees files written before 0.1.0b12.
+
+    Those live under ``MEDIA_ROOT/snapadmin_exports``. A file missing here is
+    read from there, and deleting a file removes it from both places; nothing is
+    ever written there. Names are resolved by a ``FileSystemStorage`` rooted at
+    that directory, so one that escapes it is refused as usual.
+    """
+
+    def __init__(self, location: str, legacy_location: str) -> None:
+        super().__init__(location=location)
+        self._legacy = FileSystemStorage(location=legacy_location)
+
+    def _holding(self, name: str) -> FileSystemStorage | None:
+        """The legacy storage, when only it has ``name``."""
+        if not super().exists(name) and self._legacy.exists(name):
+            return self._legacy
+        return None
+
+    def exists(self, name):
+        return super().exists(name) or self._legacy.exists(name)
+
+    def _open(self, name, mode="rb"):
+        legacy = self._holding(name) if "r" in mode else None
+        return legacy.open(name, mode) if legacy else super()._open(name, mode)
+
+    def delete(self, name):
+        super().delete(name)
+        self._legacy.delete(name)
+
+    def get_modified_time(self, name):
+        legacy = self._holding(name)
+        return legacy.get_modified_time(name) if legacy else super().get_modified_time(name)
+
+    def listdir(self, path):
+        directories, files = super().listdir(path)
+        try:
+            old_directories, old_files = self._legacy.listdir(path)
+        except FileNotFoundError:
+            return directories, files
+        return sorted({*directories, *old_directories}), sorted({*files, *old_files})
 
 
 def get_export_storage() -> Storage:
     """Return the storage backend export files are published to and served from.
 
     Defaults to a local :class:`~django.core.files.storage.FileSystemStorage`
-    rooted at :func:`export_dir` (today's behavior). Set
-    ``SNAPADMIN_EXPORT_STORAGE`` to the dotted path of an alternative
-    ``Storage`` subclass (e.g. an S3 / GCS backend) to make the feature
-    deployment-topology-agnostic; the class is instantiated with no arguments,
-    so it must be configured through its own settings.
+    rooted at :func:`export_dir`. Set ``SNAPADMIN_EXPORT_STORAGE`` to the dotted
+    path of an alternative ``Storage`` subclass (e.g. an S3 / GCS backend) to
+    make the feature deployment-topology-agnostic; the class is instantiated with
+    no arguments, so it must be configured through its own settings.
     """
     configured = get_setting("SNAPADMIN_EXPORT_STORAGE", "")
     if configured:
         storage_cls = import_string(configured) if isinstance(configured, str) else configured
         return storage_cls()
+    media_root = getattr(settings, "MEDIA_ROOT", "")
+    if media_root and not get_setting("SNAPADMIN_EXPORT_DIR", ""):
+        return _DefaultExportStorage(export_dir(), os.path.join(str(media_root), _EXPORT_DIR_NAME))
     return FileSystemStorage(location=export_dir())
 
 
@@ -153,9 +232,16 @@ def output_path(job) -> str:
     """Absolute path of the local working file for ``job``.
 
     Retained for callers that read the file directly on the worker's filesystem;
-    the download endpoint reads through :func:`get_export_storage` instead.
+    the download endpoint reads through :func:`get_export_storage` instead. A file
+    written before 0.1.0b12 is found at its old place under ``MEDIA_ROOT``.
     """
-    return os.path.join(export_dir(), export_file_name(job))
+    name = export_file_name(job)
+    path = os.path.join(export_dir(), name)
+    if not os.path.exists(path):
+        storage = get_export_storage()
+        if isinstance(storage, _DefaultExportStorage) and storage.exists(name):
+            return storage._legacy.path(name)
+    return path
 
 
 def _working_path(name: str) -> str:
@@ -210,16 +296,26 @@ class _DefaultOrmSource:
         self._pk_attname = model._meta.pk.attname
         self._model_key = (model._meta.app_label, model._meta.model_name)
         self._requested_by = job.requested_by
-        self._fields = _export_fields(model)
         self._masked = (
             set()
             if user_can_view_pii(job.requested_by)
             else set(get_masked_fields(model._meta.app_label, model._meta.model_name))
         )
+        self._prepare(model, job.filters or {})
+
+    def _prepare(self, model, filters: dict) -> None:
+        self._fields = _export_fields(model)
         qs = model.objects.all()
-        if job.filters:
-            qs = qs.filter(**job.filters)
+        if filters:
+            qs = qs.filter(**filters)
         self._qs = qs.order_by("pk")
+
+    def _mask(self, batch: list[dict]) -> list[dict]:
+        for row in batch:
+            for name in self._masked:
+                if name in row:
+                    row[name] = mask_field(*self._model_key, name, row[name], self._requested_by)
+        return batch
 
     def field_names(self) -> list[str]:
         return self._fields
@@ -235,15 +331,79 @@ class _DefaultOrmSource:
             batch = list(chunk_qs[:chunk_size].values(*self._fields))
             if not batch:
                 return
-            if self._masked:
-                for row in batch:
-                    for name in self._masked:
-                        if name in row:
-                            row[name] = mask_field(
-                                *self._model_key, name, row[name], self._requested_by
-                            )
             cursor = str(batch[-1][self._pk_attname])
-            yield batch, cursor
+            yield self._mask(batch), cursor
+
+
+def _field_equals(field, expected: object, obj) -> bool:
+    return field.to_python(getattr(obj, field.attname)) == expected
+
+
+class _EsOnlySource(_DefaultOrmSource):
+    """The built-in source for an ``ES_ONLY`` model: the index is its only copy.
+
+    Streams ``es_scan`` (tenant-scoped like every ES query) and applies the job's
+    filters itself, refusing one it cannot apply rather than ignoring it.
+    """
+
+    #: ``es_scan`` takes no starting position, so a re-dispatched job starts over.
+    resumable = False
+
+    def _prepare(self, model, filters: dict) -> None:
+        if not getattr(settings, "ELASTICSEARCH_ENABLED", False):
+            raise SnapEsUnavailable(
+                f"{model.__name__} is ES_ONLY and ELASTICSEARCH_ENABLED is off: "
+                "its rows cannot be read."
+            )
+        self._model = model
+        stored = {model._meta.pk.name, *(model.get_es_mapping() or {})}
+        self._columns = [
+            field
+            for field in model._meta.fields
+            if field.name in stored and not field_is_encrypted(model, field.name)
+        ]
+        self._fields = [field.name for field in self._columns]
+        self._conditions = [self._condition(key, value) for key, value in filters.items()]
+
+    def _condition(self, key: str, value: object) -> Callable[[Any], bool]:
+        if key in _PK_LOOKUPS:
+            return partial(_matches, key=key, value=value)
+        name = key.removesuffix("__exact")
+        for field in self._columns:
+            if name in (field.name, field.attname):
+                # Compared as the field's own type: a filter may carry "5" for 5.
+                expected = field.to_python(value)
+                return partial(_field_equals, field, expected)
+        raise ValueError(
+            f"Export filter {key!r} cannot be applied to {self._model._meta.label}: it is "
+            "ES_ONLY, which takes an exact value of a stored field, or pk/id (__in)."
+        )
+
+    def _scan(self, page_size: int | None = None) -> Iterator[Any]:
+        for obj in self._model.es_scan(page_size=page_size):
+            if all(condition(obj) for condition in self._conditions):
+                yield obj
+
+    def count(self) -> int:
+        if not self._conditions:
+            return self._model.es_count()
+        return sum(1 for _ in self._scan())
+
+    def _row(self, obj) -> dict:
+        row = {}
+        for field in self._columns:
+            value = field.value_from_object(obj)
+            # The document holds JSON types; hand on what a database row would.
+            row[field.name] = None if value is None else field.to_python(value)
+        return row
+
+    def iter_batches(
+        self, *, cursor: str | None, chunk_size: int
+    ) -> Iterator[tuple[list[dict], str]]:
+        # ES refuses a page above index.max_result_window (10,000 by default).
+        rows = self._scan(min(chunk_size, 10_000))
+        while batch := [self._row(obj) for obj in islice(rows, chunk_size)]:
+            yield self._mask(batch), str(batch[-1][self._pk_attname])
 
 
 def get_export_source(job) -> ExportRowSource:
@@ -255,7 +415,8 @@ def get_export_source(job) -> ExportRowSource:
     as a failed job, never a crashed worker).
     """
     if not job.source:
-        return _DefaultOrmSource(job)
+        mode = getattr(job.target_model(), "es_storage_mode", None)
+        return (_EsOnlySource if mode == EsStorageMode.ES_ONLY else _DefaultOrmSource)(job)
     registry = get_setting("SNAPADMIN_EXPORT_SOURCES", None) or {}
     dotted = registry.get(job.source)
     if dotted is None:
@@ -541,7 +702,8 @@ def run_export_job(job_id) -> None:
 def _run_export_job(job_id, context: AbstractContextManager[None]) -> None:
     """Run ``job_id`` inside ``context`` instead of the job's own tenant — for a
     caller that must read across tenants (the GDPR subject request, #EXT3r).
-    Claims the job exactly like :func:`run_export_job`."""
+    Claims the job exactly like :func:`run_export_job`. A subject's export must be
+    whole, so a column its operator may not read fails the job."""
     from snapadmin.models import SnapExportJob
 
     Status = SnapExportJob.Status
@@ -551,15 +713,18 @@ def _run_export_job(job_id, context: AbstractContextManager[None]) -> None:
     if not claimed:
         logger.info("snapadmin.export.skipped", job=str(job_id))
         return
-    _run_claimed_job(SnapExportJob.objects.get(pk=job_id), context)
+    _run_claimed_job(SnapExportJob.objects.get(pk=job_id), context, require_all=True)
 
 
-def _run_claimed_job(job, context: AbstractContextManager[None]) -> None:
+def _run_claimed_job(
+    job, context: AbstractContextManager[None], *, require_all: bool = False
+) -> None:
     from snapadmin.models import SnapExportJob
 
     Status = SnapExportJob.Status
     try:
         with context:
+            job._snap_require_all = require_all
             _run(job)
     except Exception as exc:
         logger.exception("snapadmin.export.failed", job=str(job.pk))
@@ -569,6 +734,17 @@ def _run_claimed_job(job, context: AbstractContextManager[None]) -> None:
         job.save(update_fields=["status", "error", "finished_at"])
 
 
+def _guarded_model(job):
+    """The job's model when it declares ``api_field_permissions``, else ``None``.
+
+    A custom source's job may name no model at all; it then has no model fields."""
+    try:
+        model = job.target_model()
+    except (LookupError, ValueError):
+        return None
+    return model if _field_rules(model) else None
+
+
 def _run(job) -> None:
     from snapadmin.models import SnapExportJob
 
@@ -576,7 +752,21 @@ def _run(job) -> None:
     # rest of this function owns chunking, progress, cancellation, crash-safe resume
     # and storage — identically for the built-in ORM source and any custom one.
     source = get_export_source(job)
-    fields = source.field_names()
+    declared = source.field_names()
+    # A column the requester may not read is left out whole, header included —
+    # decided now, not when the job was queued. No requester reads none of them.
+    guarded = _guarded_model(job)
+    fields = [
+        name
+        for name in declared
+        if guarded is None or not _unreadable_path(job.requested_by, guarded, name)
+    ]
+    withheld = [name for name in declared if name not in fields]
+    if withheld and (getattr(job, "_snap_require_all", False) or not fields):
+        raise PermissionError(
+            "The requesting user may not read these columns (api_field_permissions): "
+            + ", ".join(withheld)
+        )
 
     job.total_rows = source.count()
     if not job.file_name:
@@ -592,7 +782,17 @@ def _run(job) -> None:
     writer = _writer_for(job, fields, working_path)
     # A container format has nothing to resume into (see _WorkbookWriter), so it
     # takes the fresh-start branch below and re-exports from the first row.
-    resuming = writer.resumable and bool(job.cursor_pk) and os.path.exists(working_path)
+    # A guarded model's export never resumes: the permissions, and with them the
+    # columns, may differ from those the partial file was written with.
+    # A source without the attribute (the ORM's, a custom one) can be resumed.
+    source_resumable = getattr(source, "resumable", True)
+    resuming = (
+        source_resumable
+        and guarded is None
+        and writer.resumable
+        and bool(job.cursor_pk)
+        and os.path.exists(working_path)
+    )
 
     if resuming:
         # Discard any flushed-but-uncheckpointed tail (crash between fsync and
@@ -632,6 +832,8 @@ def _run(job) -> None:
             except StopIteration:
                 break
 
+            if withheld:
+                batch = [{name: row[name] for name in fields if name in row} for row in batch]
             writer.write(batch)
 
             # Persist the checkpoint *after* the bytes are durable, so a crash
@@ -642,6 +844,12 @@ def _run(job) -> None:
             job.save(update_fields=["cursor_pk", "cursor_bytes", "processed_rows"])
 
         writer.finish()
+    except Exception:
+        # A source that cannot resume has no use for a partial file, and in the
+        # default storage it would be the published one.
+        if not source_resumable and os.path.exists(working_path):
+            os.remove(working_path)
+        raise
     finally:
         writer.close()
 

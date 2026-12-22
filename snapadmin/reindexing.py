@@ -352,6 +352,11 @@ def _index_es_only(job, rows, es, index_name, *, chunk_size, parallel, on_progre
         job.save(update_fields=["processed_rows"])
         if on_progress:
             on_progress(job)
+    if errors_total:
+        # No other copy to rebuild from: the run fails instead of "completed".
+        from snapadmin.es.errors import SnapEsUnavailable
+
+        raise SnapEsUnavailable(f"{errors_total} document(s) rejected by Elasticsearch.")
     return _finish(job, errors_total, on_progress)
 
 

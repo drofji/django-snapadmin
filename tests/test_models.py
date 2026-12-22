@@ -399,7 +399,7 @@ class TestModelBranchClosures:
              patch.object(SearchLog, "get_es_mapping", return_value={}):
             SearchLog._ensure_es_index_and_mapping()
         body = es.indices.create.call_args.kwargs["body"]
-        assert body["mappings"]["properties"] == {"id": {"type": "integer"}}
+        assert body["mappings"]["properties"] == {"id": {"type": "long"}}
 
     def test_five_colliding_ids_in_a_row_still_yield_an_id(self, settings):
         """The re-roll is bounded: after five collisions the last draw is used

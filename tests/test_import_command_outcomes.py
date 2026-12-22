@@ -128,11 +128,10 @@ class TestEveryOutcomeThroughTheCommand:
             _report(summary)
 
     @pytest.mark.parametrize("outcome", sorted(PRODUCERS))
-    def test_every_outcome_keeps_the_keys_code_written_before_it_reads(self, tmp_path, outcome):
+    def test_every_outcome_reports_skipped_only_as_a_row_count(self, tmp_path, outcome):
         summary = PRODUCERS[outcome](tmp_path)
 
-        assert "skipped" in summary
         if outcome == "job_skipped":
-            assert summary["skipped"] is True and summary["job_skipped"] is True
+            assert "skipped" not in summary and summary["job_skipped"] is True
         else:
             assert isinstance(summary["skipped"], int) and "job_skipped" not in summary

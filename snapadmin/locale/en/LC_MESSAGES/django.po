@@ -658,3 +658,11 @@ msgstr ""
 
 msgid "No description provided."
 msgstr ""
+
+#: models.py
+msgid "The storage backend is unavailable. The change was not saved."
+msgstr "The storage backend is unavailable. The change was not saved."
+
+#: models.py
+msgid "The storage backend is unavailable."
+msgstr "The storage backend is unavailable."

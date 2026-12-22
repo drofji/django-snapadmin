@@ -273,7 +273,7 @@ class TestPurgeExpiredDual:
 
 
 class TestDeletePksFromEs:
-    """_delete_pks_from_es issues one bulk delete_by_query call and reports
+    """delete_pks_from_es issues one bulk delete_by_query call and reports
     success/failure via its return value instead of swallowing failures silently.
     """
 
@@ -281,7 +281,7 @@ class TestDeletePksFromEs:
         from demo.apps.shop.models import Product
         from unittest.mock import patch
         with patch.object(Product, "get_es_client") as client:
-            assert Product._delete_pks_from_es([]) is True
+            assert Product.delete_pks_from_es([]) is True
             client.assert_not_called()
 
     def test_es_disabled_is_noop(self):
@@ -290,7 +290,7 @@ class TestDeletePksFromEs:
         from django.test import override_settings
         with override_settings(ELASTICSEARCH_ENABLED=False), \
              patch.object(Product, "get_es_client") as client:
-            assert Product._delete_pks_from_es([1, 2]) is True
+            assert Product.delete_pks_from_es([1, 2]) is True
             client.assert_not_called()
 
     def test_bulk_deletes_all_pks_in_one_call(self):
@@ -300,7 +300,7 @@ class TestDeletePksFromEs:
         mock_es = MagicMock()
         with override_settings(ELASTICSEARCH_ENABLED=True), \
              patch.object(Product, "get_es_client", return_value=mock_es):
-            assert Product._delete_pks_from_es([7, 8, 9]) is True
+            assert Product.delete_pks_from_es([7, 8, 9]) is True
         mock_es.delete_by_query.assert_called_once()
         mock_es.delete.assert_not_called()
         _, kwargs = mock_es.delete_by_query.call_args
@@ -314,7 +314,7 @@ class TestDeletePksFromEs:
         from django.test import override_settings
         with override_settings(ELASTICSEARCH_ENABLED=True), \
              patch.object(Product, "get_es_client", side_effect=RuntimeError("boom")):
-            assert Product._delete_pks_from_es([1]) is False  # must not raise
+            assert Product.delete_pks_from_es([1]) is False  # must not raise
 
     def test_a_partial_failure_in_the_response_is_a_failure(self):
         """#EXT2j — ``delete_by_query`` answers 200 with a ``failures`` list
@@ -903,6 +903,7 @@ class TestPurgeReportsEveryModelItTouched:
 
         assert result["purged"] == {
             "demo.AuditLog": 0,
+            "demo.LegacyStockLevel": 0,
             "demo.Showcase": 0,
             "snapadmin.SnapadminAuditLog": 0,
         }
@@ -925,7 +926,10 @@ class TestPurgeReportsEveryModelItTouched:
             "demo.AuditLog": "DB error",
             "demo.Showcase": "DB error",
         }
-        assert result["purged"] == {"snapadmin.SnapadminAuditLog": 0}
+        assert result["purged"] == {
+            "demo.LegacyStockLevel": 0,
+            "snapadmin.SnapadminAuditLog": 0,
+        }
 
     def test_the_command_names_every_model_and_deletes_nothing_in_dry_run(self):
         from io import StringIO
@@ -938,6 +942,7 @@ class TestPurgeReportsEveryModelItTouched:
 
         assert "DRY RUN demo.AuditLog: 0 records would be deleted" in output
         assert "DRY RUN demo.Showcase: 0 records would be deleted" in output
+        assert "DRY RUN demo.LegacyStockLevel: 0 records would be deleted" in output
         assert "DRY RUN snapadmin.SnapadminAuditLog: 0 records would be deleted" in output
         assert output.rstrip().endswith("Dry run complete - no data was deleted")
 

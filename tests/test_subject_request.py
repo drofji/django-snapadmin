@@ -375,3 +375,36 @@ class TestSubjectPathGuard:
         from snapadmin.management.commands.snapadmin_subject_request import _subject_path_for
 
         assert _subject_path_for(AuditLog) == "user_email"
+
+
+@pytest.mark.django_db
+def test_it_runs_without_the_elasticsearch_extra(operator, monkeypatch):
+    """The client is the optional [elasticsearch] extra: a GDPR request in a
+    project without it must not fail on an import."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "elasticsearch", None)
+
+    out, _err = _call(
+        "delete",
+        "--model", "demo.Customer",
+        "--identifier", "nobody@example.com",
+        "--user", operator.username,
+    )
+
+    assert "No rows matched" in out
+
+
+def test_only_the_clients_own_404_counts_as_not_found():
+    from elasticsearch import NotFoundError
+
+    from snapadmin.es.errors import is_not_found
+
+    class NotFoundErrorElsewhere(Exception):
+        pass
+
+    NotFoundErrorElsewhere.__name__ = "NotFoundError"
+
+    assert is_not_found(NotFoundError("missing", None, None))
+    assert not is_not_found(NotFoundErrorElsewhere())
+    assert not is_not_found(None)

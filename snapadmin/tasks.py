@@ -101,7 +101,7 @@ def purge_expired_data(self):
     """
     GDPR data retention cleanup.
 
-    Scans every registered SnapModel for a non-None ``data_retention_days``
+    Scans every registered model for a non-None ``data_retention_days``
     setting and deletes records older than that limit, then purges the
     ``SnapadminAuditLog`` table the same way against its own
     ``SNAPADMIN_AUDIT_RETENTION_DAYS`` (on, at 365 days, by default — the audit
@@ -139,8 +139,8 @@ def purge_expired_data(self):
     considered = 0
 
     for model in apps.get_models():
-        # ``purge_expired`` is SnapModel's own — a plain model registered with
-        # @snap_model gets no retention purge, so it is skipped here.
+        # A plain @snap_model model has ``purge_expired`` only when it passed
+        # retention keywords; _retention_configured() below skips inherited ones.
         if not (is_registered(model) and hasattr(model, "purge_expired")):
             continue
 

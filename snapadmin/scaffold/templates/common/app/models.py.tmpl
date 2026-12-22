@@ -26,17 +26,22 @@ class Product(snap_models.SnapModel):
     price = snap_fields.SnapDecimalField(
         max_digits=10,
         decimal_places=2,
+        null=True,
+        blank=True,
         verbose_name=_("Price"),
         filterable=True,
         show_in_form=True,
     )
     in_stock = snap_fields.SnapBooleanField(
         default=True,
+        blank=True,
         verbose_name=_("In stock"),
         filterable=True,
         show_in_form=True,
     )
-    created_at = snap_fields.SnapDateTimeField(auto_now_add=True, verbose_name=_("Created"))
+    created_at = snap_fields.SnapDateTimeField(
+        auto_now_add=True, null=True, blank=True, verbose_name=_("Created")
+    )
 
     # Mass-assignment allowlist for the auto-generated REST/GraphQL API — only these
     # fields accept client-supplied values on create/update.

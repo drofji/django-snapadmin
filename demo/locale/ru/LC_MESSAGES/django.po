@@ -281,6 +281,10 @@ msgstr "Полож. малое целое"
 msgid "Pos. Big Integer"
 msgstr "Полож. большое целое"
 
+#: apps/shop/models.py
+msgid "Built from the text and integer fields."
+msgstr "Составляется из текстового и целочисленного полей."
+
 msgid "Computed Summary"
 msgstr "Вычисляемая сводка"
 

@@ -26,6 +26,7 @@ from django.utils.text import smart_split, unescape_string_literal
 from django.utils.translation import gettext_lazy as _
 
 from snapadmin import audit
+from snapadmin.masking import _HiddenFieldsAdminMixin
 from snapadmin.models import APIToken, ErrorEvent, SnapadminAuditLog
 from snapadmin.unfold_compat import detect_unfold
 from snapadmin.widgets import SmartModelSelectorWidget
@@ -53,7 +54,16 @@ else:
         return decorator
 
 
-class SnapTabularInline(TabularInline):
+class _GuardedInlineMixin(_HiddenFieldsAdminMixin):
+    """The same field guards on an inline; adding is refused when a required field
+    is one the viewer may not fill in."""
+
+    def has_add_permission(self, request, obj=None):
+        allowed = super().has_add_permission(request, obj)
+        return allowed and not self._snap_unfillable(request)
+
+
+class SnapTabularInline(_GuardedInlineMixin, TabularInline):
     """
     Standard inline class for SnapAdmin. Fallback to Django admin if Unfold is missing.
     """
@@ -61,7 +71,7 @@ class SnapTabularInline(TabularInline):
     extra = 1
 
 
-class SnapStackedInline(StackedInline):
+class SnapStackedInline(_GuardedInlineMixin, StackedInline):
     """
     Standard stacked inline class for SnapAdmin. Fallback to Django admin if Unfold is missing.
     """
@@ -69,7 +79,7 @@ class SnapStackedInline(StackedInline):
     extra = 1
 
 
-class APITokenAdmin(ModelAdmin):
+class APITokenAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     """
     Admin interface for managing API tokens using Unfold.
     """
@@ -167,7 +177,7 @@ class APITokenAdmin(ModelAdmin):
         return res[0]
 
 
-class ErrorEventAdmin(ModelAdmin):
+class ErrorEventAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     """
     Read-only admin for errors captured by SnapErrorMonitorMiddleware.
     Events are created by the middleware and purged by the digest task,
@@ -221,7 +231,7 @@ class ErrorEventAdmin(ModelAdmin):
         return obj.message or "—"
 
 
-class SnapadminAuditLogAdmin(ModelAdmin):
+class SnapadminAuditLogAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     """Fully read-only view of the immutable audit trail.
 
     Add, change and delete are all disabled — the trail is append-only and must
@@ -409,7 +419,14 @@ class SnapadminAuditLogAdmin(ModelAdmin):
         ).order_by("-timestamp")
         total = entries.count()
         items = [
-            {"entry": entry, "rows": audit.diff_rows(self._visible_changes(entry, request.user))}
+            {
+                "entry": entry,
+                "rows": audit.diff_rows(
+                    self._readable_changes(
+                        entry, self._visible_changes(entry, request.user), request.user
+                    )
+                ),
+            }
             for entry in entries[: self.timeline_max_entries]
         ]
         context = {
@@ -431,6 +448,29 @@ class SnapadminAuditLogAdmin(ModelAdmin):
             "changelist_url": reverse("admin:snapadmin_snapadminauditlog_changelist"),
         }
         return TemplateResponse(request, "snapadmin/audit_timeline.html", context)
+
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if obj is not None:
+            obj._snap_viewer = request.user
+        return obj
+
+    @staticmethod
+    def _readable_changes(obj: SnapadminAuditLog, changes: dict | None, user) -> dict | None:
+        """``changes`` without the fields whose ``api_field_permissions`` read guard
+        ``user`` fails; with no viewer in hand every guarded field is left out."""
+        from django.apps import apps as django_apps
+
+        from snapadmin.masking import _unreadable_fields
+
+        try:
+            model = django_apps.get_model(obj.app_label, obj.model)
+        except (LookupError, ValueError):
+            return changes
+        unreadable = _unreadable_fields(user, model)
+        if not changes or not unreadable:
+            return changes
+        return {name: diff for name, diff in changes.items() if name not in unreadable}
 
     @staticmethod
     def timeline_url(obj: SnapadminAuditLog) -> str | None:
@@ -501,7 +541,8 @@ class SnapadminAuditLogAdmin(ModelAdmin):
     @display(description=_("Changes"))
     def changes_diff(self, obj: SnapadminAuditLog):
         """The raw diff, rendered as a table (viewers with PII access)."""
-        return self._render_diff(obj.changes)
+        viewer = getattr(obj, "_snap_viewer", None)
+        return self._render_diff(self._readable_changes(obj, obj.changes, viewer))
 
     @display(description=_("Changes"))
     def masked_changes(self, obj: SnapadminAuditLog):
@@ -513,7 +554,9 @@ class SnapadminAuditLogAdmin(ModelAdmin):
         (the timeline, the changelist, the API, exports); this one stays as
         strict as it has always been.
         """
-        return self._render_diff(self._visible_changes(obj))
+        viewer = getattr(obj, "_snap_viewer", None)
+        changes = self._visible_changes(obj)
+        return self._render_diff(self._readable_changes(obj, changes, viewer))
 
     @display(description=_("Timeline"))
     def timeline_link(self, obj: SnapadminAuditLog):

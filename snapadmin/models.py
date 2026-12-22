@@ -12,11 +12,12 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, cast
+from typing import Any, NamedTuple, NoReturn, cast
 
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist, FieldError, ValidationError
 from django.contrib import admin
+from django.contrib import messages
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.admin.models import CHANGE, LogEntry
 
@@ -25,7 +26,9 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.models import ADDITION as ADDITION
 from django.contrib.admin.models import DELETION as DELETION
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
+from django.db import models, router, transaction
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import Promise
 from django.core.signals import setting_changed
@@ -41,10 +44,13 @@ from django.conf import settings
 # still reach them at snapadmin.models.<name>.
 
 from snapadmin import fields as snapfields
-from snapadmin.admin_gen import AdminGenMixin, UNFOLD_INSTALLED
+from snapadmin import retention
+from snapadmin import admin_gen
+from snapadmin.admin_gen import AdminGenMixin
 from snapadmin.admin_gen import _wysiwyg_widget as _wysiwyg_widget  # re-export, see above
 from snapadmin.conf import get_setting
 from snapadmin.es import EsManager, EsQuerySet, EsStorageMode, SnapEsUnavailable
+from snapadmin.es.errors import is_not_found
 
 # Re-exported: callers import these from snapadmin.models (a public path).
 from snapadmin.fields import DjangoFieldAttributeEnum as DjangoFieldAttributeEnum
@@ -54,7 +60,8 @@ from snapadmin.jobs import SnapImportJob as SnapImportJob
 from snapadmin.jobs import SnapJobBase as SnapJobBase
 from snapadmin.jobs import SnapReindexJob as SnapReindexJob
 from snapadmin.logging_config import get_logger
-from snapadmin.registry import get_model_meta, is_registered, register
+from snapadmin.masking import _HiddenFieldsAdminMixin
+from snapadmin.registry import get_model_meta, is_registered, register, is_snap_model
 
 logger = get_logger(__name__)
 
@@ -614,7 +621,7 @@ def formatted_id(obj):
         # A char/UUID key is data, possibly user-supplied: escaped, never trusted
         # as markup (found by ruff's S308 audit, #QA1c).
         val = escape(str(pk))
-    if UNFOLD_INSTALLED:
+    if globals().get("UNFOLD_INSTALLED", admin_gen.UNFOLD_INSTALLED):
         return [val, None, None]
     return val
 
@@ -642,24 +649,22 @@ class AdminFieldSets(NamedTuple):
 # ===========================================================================
 
 
-class PIIMaskingAdminMixin:
+class PIIMaskingAdminMixin(_HiddenFieldsAdminMixin):
     """Masks configured PII fields in the admin for users without PII access.
 
     * **Changelist:** masked columns are swapped for request-bound display
       callables that obfuscate the value — thread-safe, since the request is
       passed into ``get_list_display``.
     * **Change form:** masked fields are dropped from the form for unprivileged
-      users (see the generated ``get_fieldsets``), so raw PII is never rendered
-      in an editable input.
+      users, so raw PII is never rendered in an editable input.
+    * **Search, filters, lookups, date drill-down:** never match a masked field.
+    * **Field guards:** ``api_field_permissions`` applies too — a field the viewer
+      may not read is left out everywhere, one they may not write is read-only.
 
     Privileged users (superusers, ``snapadmin.view_raw_pii`` holders) see raw
     values in both views. Uses :mod:`snapadmin.masking`, so a field configured
     in ``SNAPADMIN_MASKING_RULES`` is obfuscated by its own rule here too.
     """
-
-    if TYPE_CHECKING:  # pragma: no cover - typing only
-        # Supplied by the ModelAdmin this is mixed into.
-        model: type[models.Model]
 
     def _snap_masked_fields(self) -> list[str]:
         from snapadmin.masking import get_masked_fields
@@ -711,6 +716,64 @@ class SnapSaveMixin:
 
     A create records the initial field values; an edit records only what changed.
     """
+
+    def changeform_view(self, request, *args, **kwargs):
+        view = super().changeform_view
+        # The one view whose POST also writes the inlines' rows.
+        inlines = [*self.inlines, *self.get_inlines(request, None)]
+        written = [inline.model for inline in inlines]
+        return self._report_es_failure(request, view, *args, also_writes=written, **kwargs)
+
+    def delete_view(self, request, *args, **kwargs):
+        view = super().delete_view
+        return self._report_es_failure(request, view, *args, **kwargs)
+
+    def changelist_view(self, request, *args, **kwargs):
+        view = super().changelist_view
+        return self._report_es_failure(request, view, *args, **kwargs)
+
+    def history_view(self, request, *args, **kwargs):
+        view = super().history_view
+        return self._report_es_failure(request, view, *args, **kwargs)
+
+    def _report_es_failure(self, request, view, *args, also_writes=(), **kwargs):
+        """Run an admin view; Elasticsearch failing becomes an error message,
+        never a success one or a 500.
+
+        Only where an ``ES_ONLY`` model is involved — every other admin's view is
+        called as it is. A write runs in a transaction, which takes the admin's
+        own log entries back with it; a failed read leads to the admin index.
+        """
+        model = self.model
+        es_only = getattr(model, "es_storage_mode", None) == EsStorageMode.ES_ONLY
+        writing = request.method == "POST"
+        if not es_only and not (
+            writing
+            and any(
+                getattr(other, "es_storage_mode", None) == EsStorageMode.ES_ONLY
+                for other in also_writes
+            )
+        ):
+            return view(request, *args, **kwargs)
+        try:
+            if not writing:
+                return view(request, *args, **kwargs)
+            with transaction.atomic(using=router.db_for_write(model)):
+                return view(request, *args, **kwargs)
+        except SnapEsUnavailable as exc:
+            event = "admin_es_write_failed" if writing else "admin_es_read_failed"
+            logger.warning(event, model=model.__name__, error=str(exc))
+            message = (
+                _("The storage backend is unavailable. The change was not saved.")
+                if writing
+                else _("The storage backend is unavailable.")
+            )
+            self.message_user(request, message, messages.ERROR)
+            # The index reads no ES_ONLY row, so a failed read cannot loop.
+            target = (
+                request.get_full_path() if writing else reverse(f"{self.admin_site.name}:index")
+            )
+            return HttpResponseRedirect(target)
 
     def _stamp_tenant(self, obj) -> None:
         """Force a tenant-scoped model's tenant column to this request's bound
@@ -780,10 +843,6 @@ class SnapSaveMixin:
             return
         from snapadmin import audit
 
-        from snapadmin.masking import get_masked_fields, mask_field
-
-        app_label, model_name = self.model._meta.app_label, self.model._meta.model_name or ""
-        masked_names = set(get_masked_fields(app_label, model_name))
         change_lines = []
         changes = {}
         for field_name in form.changed_data:
@@ -796,27 +855,7 @@ class SnapSaveMixin:
                 self.model, field_name, form.cleaned_data.get(field_name)
             )
             if old_val != new_val:
-                verbose = _(self.model._meta.get_field(field_name).verbose_name)
-
-                # Django's own LogEntry message is a second copy of the diff and
-                # is shown in the admin's history view, so it gets the same
-                # redaction as the SnapAdmin trail rather than only one of them.
-                if audit.field_is_encrypted(self.model, field_name):
-                    change_lines.append(f"{verbose}: {audit.REDACTED} -> {audit.REDACTED}")
-                elif field_name in masked_names:
-                    # Stored text, shown to anyone who may view the object: no
-                    # viewer to decide for, so a masked field is always masked
-                    # here. The SnapAdmin trail keeps the raw diff and masks it
-                    # per viewer when it is read.
-                    old_text, new_text = (
-                        mask_field(app_label, model_name, field_name, audit.log_text(side))
-                        for side in (old_val, new_val)
-                    )
-                    change_lines.append(f"{verbose}: '{old_text}' -> '{new_text}'")
-                else:
-                    change_lines.append(
-                        f"{verbose}: '{audit.log_text(old_val)}' -> '{audit.log_text(new_val)}'"
-                    )
+                change_lines.append(self._history_line(self.model, field_name, old_val, new_val))
                 changes[field_name] = audit.change_entry(self.model, field_name, old_val, new_val)
         super().save_model(request, obj, form, change)
         if change_lines:
@@ -858,7 +897,33 @@ class SnapSaveMixin:
             return None
         return super().log_change(request, obj, message)
 
+    @staticmethod
+    def _history_line(model, field_name: str, old, new) -> str:
+        """One "field: 'old' -> 'new'" line of Django's admin history message.
+
+        That message is a second copy of the diff and is shown in the admin's
+        history view, so it gets the same redaction as the SnapAdmin trail:
+        stored text, shown to anyone who may view the object, has no viewer to
+        decide for, so a masked field is always masked here (the SnapAdmin trail
+        keeps the raw diff and masks it per viewer when it is read).
+        """
+        from snapadmin import audit
+        from snapadmin.masking import get_masked_fields, mask_field
+
+        verbose = _(model._meta.get_field(field_name).verbose_name)
+        if audit.field_is_encrypted(model, field_name):
+            return f"{verbose}: {audit.REDACTED} -> {audit.REDACTED}"
+        app_label, model_name = model._meta.app_label, model._meta.model_name or ""
+        old_text, new_text = (audit.log_text(side) for side in (old, new))
+        if field_name in get_masked_fields(app_label, model_name):
+            old_text, new_text = (
+                mask_field(app_label, model_name, field_name, side) for side in (old_text, new_text)
+            )
+        return f"{verbose}: '{old_text}' -> '{new_text}'"
+
     def save_related(self, request, form, formsets, change):
+        from snapadmin import audit
+
         for formset in formsets:
             if not formset.has_changed():
                 continue
@@ -867,13 +932,20 @@ class SnapSaveMixin:
                     instance = related_form.instance
                     if not (instance.pk and related_form.has_changed()):
                         continue
+                    # A row ticked for deletion: its edits are never saved.
+                    if "DELETE" in related_form.changed_data:
+                        continue
+                    model = type(instance)
                     change_lines = []
                     for field_name in related_form.changed_data:
-                        old_val = related_form.initial.get(field_name)
-                        new_val = related_form.cleaned_data.get(field_name)
+                        old_val, new_val = (
+                            audit.relation_value(model, field_name, side.get(field_name))
+                            for side in (related_form.initial, related_form.cleaned_data)
+                        )
                         if old_val != new_val:
-                            verbose = instance._meta.get_field(field_name).verbose_name
-                            change_lines.append(f"{verbose}: '{old_val}' -> '{new_val}'")
+                            change_lines.append(
+                                self._history_line(model, field_name, old_val, new_val)
+                            )
                     if change_lines:
                         LogEntry.objects.log_actions(
                             user_id=request.user.id,
@@ -1027,7 +1099,7 @@ class SnapModel(AdminGenMixin, models.Model):
     The model is abstract and adds no columns of its own, so subclassing it costs
     no migration. The attributes are grouped as:
 
-    * **Admin** — ``admin_enabled``, ``admin_sections``, ``admin_tabs``,
+    * **Admin** — ``admin_enabled``, ``admin_tabs``,
       ``snap_inlines``, ``admin_mixins`` (compose with third-party ``ModelAdmin``
       classes rather than replacing them), ``js_admin_files``/``css_admin_files``.
     * **API** — ``api_exclude_fields`` (never leaves the server),
@@ -1083,7 +1155,6 @@ class SnapModel(AdminGenMixin, models.Model):
     # e.g. {"list_per_page": 25} or a project's own get_readonly_fields.
     admin_overrides = {}
     snap_inlines = []
-    admin_sections: list[Any] = []
     # Whether the changelist shows the primary-key column first. ``None`` (the
     # default) shows it for integer keys only — a UUID is noise in a list; True
     # or False overrides that either way (#EXT2g).
@@ -1512,7 +1583,8 @@ class SnapModel(AdminGenMixin, models.Model):
         try:
             es = cls.get_es_client()
             index_name = cls.get_es_index_name()
-            body = {"mappings": {"properties": {"id": {"type": "integer"}}}}
+            # "long": ES_ONLY ids are drawn from the whole BigAutoField range.
+            body = {"mappings": {"properties": {"id": {"type": "long"}}}}
             effective_mapping = cls.get_es_mapping()
             if effective_mapping:
                 body["mappings"]["properties"].update(effective_mapping)
@@ -1525,7 +1597,13 @@ class SnapModel(AdminGenMixin, models.Model):
                 es.indices.create(index=index_name, body=body)
             else:
                 # Update existing mapping (only adds new fields)
-                es.indices.put_mapping(index=index_name, body=body["mappings"])
+                # Only the project's own entries: an index created before
+                # 0.1.0b12 maps "id" as integer, a type ES cannot change in
+                # place, and asking it to would fail every mapping update.
+                es.indices.put_mapping(
+                    index=index_name,
+                    body={"properties": dict(effective_mapping or {})},
+                )
         except Exception as exc:
             logger.warning(
                 "es_ensure_index_failed",
@@ -1552,6 +1630,13 @@ class SnapModel(AdminGenMixin, models.Model):
         cls._ensure_es_index_and_mapping()
 
     def index_in_es(self) -> None:
+        """Write this row's document to the index.
+
+        With ``ELASTICSEARCH_ENABLED=False`` nothing is written and nothing is
+        raised — for an ``ES_ONLY`` model too, so its ``save()`` stores nothing.
+        A failure is logged for a model with a database table; an ``ES_ONLY``
+        model has no other copy and raises :class:`SnapEsUnavailable`.
+        """
         if not (
             self.es_index_enabled or self.es_storage_mode != EsStorageMode.DB_ONLY
         ) or not getattr(settings, "ELASTICSEARCH_ENABLED", False):
@@ -1571,6 +1656,11 @@ class SnapModel(AdminGenMixin, models.Model):
                 pk=self.pk,
                 error=str(exc),
             )
+            if self.es_storage_mode == EsStorageMode.ES_ONLY:
+                raise SnapEsUnavailable(
+                    f"{type(self).__name__}: Elasticsearch could not store the document; "
+                    "nothing was saved."
+                ) from exc
 
     def delete_from_es(self) -> None:
         if not (
@@ -1579,7 +1669,11 @@ class SnapModel(AdminGenMixin, models.Model):
             return
         try:
             es = self.get_es_client()
-            es.delete(index=self.get_es_index_name(), id=self.pk, ignore=[404])
+            response = es.delete(index=self.get_es_index_name(), id=self.pk, ignore=[404])
+            # An already-absent document answers "not_found" without an "error";
+            # a missing index answers with one, and nothing is known to be gone.
+            if self.es_storage_mode == EsStorageMode.ES_ONLY and "error" in response:
+                raise SnapEsUnavailable(str(response["error"]))
         except Exception as exc:
             logger.warning(
                 "es_delete_document_failed",
@@ -1587,6 +1681,11 @@ class SnapModel(AdminGenMixin, models.Model):
                 pk=self.pk,
                 error=str(exc),
             )
+            if self.es_storage_mode == EsStorageMode.ES_ONLY:
+                raise SnapEsUnavailable(
+                    f"{type(self).__name__}: Elasticsearch could not delete the document; "
+                    "it may still be stored."
+                ) from exc
 
     @classmethod
     def _generate_es_only_pk(cls) -> int:
@@ -1699,23 +1798,56 @@ class SnapModel(AdminGenMixin, models.Model):
         return qs
 
     @classmethod
-    def es_search(cls, query_string=None, limit=None):
+    def _raise_unless_index_missing(cls, exc: Exception) -> None:
+        """A failed ``ES_ONLY`` search raises; with no index yet, nothing was stored."""
+        if not is_not_found(exc):
+            raise SnapEsUnavailable(
+                f"{cls.__name__} is ES_ONLY and Elasticsearch could not be searched."
+            ) from exc
+
+    @classmethod
+    def es_search(cls, query_string=None, limit=None, fields=None):
         """
         Search for records. Uses Elasticsearch if enabled, falls back to DB.
+
+        ``fields`` is an optional allowlist of field names the term may match,
+        applied to the Elasticsearch ``multi_match`` and to the database
+        fallback's search fields alike; ``None`` searches all of them. A term
+        with no field left matches nothing. Without a term it has no effect.
+        Narrow it for a caller who may not see every field: a match or no-match
+        on a hidden one reveals its value.
+
+        A failed search is logged as ``es_search_failed``. An ``ES_ONLY`` model
+        has no database to fall back to and raises :class:`SnapEsUnavailable`,
+        except when its index does not exist yet: then the result is empty.
         """
         limit = limit or 20
         use_es = (cls.es_index_enabled or cls.es_storage_mode != EsStorageMode.DB_ONLY) and getattr(
             settings, "ELASTICSEARCH_ENABLED", False
         )
 
+        allowed = None if fields is None or not query_string else set(fields)
+
         if use_es:
+            es_fields = cls._es_search_fields() if query_string else []
+            if allowed is not None:
+                es_fields = [name for name in es_fields if name in allowed]
+                if not es_fields:
+                    # Never send an empty list: Elasticsearch then searches its
+                    # default fields.
+                    empty = (
+                        EsQuerySet(cls, [])
+                        if cls.es_storage_mode == EsStorageMode.ES_ONLY
+                        else cls.objects.none()
+                    )
+                    return cls._tag_search_backend(empty, "elasticsearch")
             try:
                 es = cls.get_es_client()
                 query = (
                     {
                         "multi_match": {
                             "query": query_string,
-                            "fields": cls._es_search_fields(),
+                            "fields": es_fields,
                             "fuzziness": "AUTO",
                             # Ignore type-mismatch parse errors (e.g. a text query
                             # hitting a numeric field) instead of failing the search.
@@ -1757,11 +1889,11 @@ class SnapModel(AdminGenMixin, models.Model):
                     "es_search_failed",
                     model=cls.__name__,
                     query=query_string,
-                    fallback="empty" if cls.es_storage_mode == EsStorageMode.ES_ONLY else "db",
+                    fallback="none" if cls.es_storage_mode == EsStorageMode.ES_ONLY else "db",
                     error=str(exc),
                 )
                 if cls.es_storage_mode == EsStorageMode.ES_ONLY:
-                    return cls._tag_search_backend(EsQuerySet(cls, []), "elasticsearch")
+                    cls._raise_unless_index_missing(exc)
 
         # Fallback to DB search using search_fields (only for non-ES_ONLY)
         if cls.es_storage_mode == EsStorageMode.ES_ONLY:
@@ -1769,6 +1901,8 @@ class SnapModel(AdminGenMixin, models.Model):
 
         query_string = query_string or ""
         search_fields = cls.get_admin_fields().search_fields
+        if allowed is not None:
+            search_fields = [name for name in search_fields if name in allowed]
         q_objects = models.Q()
         for field in search_fields:
             if field == "id":
@@ -1788,9 +1922,12 @@ class SnapModel(AdminGenMixin, models.Model):
         return cls._tag_search_backend(cls.objects.all(), "database")
 
     @classmethod
-    def snap_search(cls, query_string=None, limit=None):
+    def snap_search(cls, query_string=None, limit=None, fields=None):
         """Public alias for es_search — preferred entry point for external callers."""
-        return cls.es_search(query_string=query_string, limit=limit)
+        if fields is None:
+            # An override of es_search written without ``fields`` keeps working.
+            return cls.es_search(query_string=query_string, limit=limit)
+        return cls.es_search(query_string=query_string, limit=limit, fields=fields)
 
     @classmethod
     def _resolve_es_term_field(cls, key: str) -> str:
@@ -1937,6 +2074,14 @@ class SnapModel(AdminGenMixin, models.Model):
         ) from cause
 
     @classmethod
+    def _raise_es_only_failure(cls, method: str, cause: Exception) -> NoReturn:
+        """An ``ES_ONLY`` query failed: there is no other source, and an empty
+        answer would read as "no data" (and be written into counters as ``0``)."""
+        raise SnapEsUnavailable(
+            f"{cls.__name__}.{method}: Elasticsearch could not answer the query."
+        ) from cause
+
+    @classmethod
     def es_filter(
         cls,
         *,
@@ -1959,15 +2104,16 @@ class SnapModel(AdminGenMixin, models.Model):
         DUAL models, an :class:`EsQuerySet` of reconstructed objects for
         ES_ONLY. When Elasticsearch is disabled or the query fails, a DUAL model
         falls back to the equivalent database filter (failing closed to an empty
-        result if a term field has no backing column); an ES_ONLY model returns
-        an empty result.
+        result if a term field has no backing column). An ES_ONLY model raises
+        :class:`SnapEsUnavailable` when the query fails, and returns an empty
+        result only when ``ELASTICSEARCH_ENABLED`` is off.
 
         Set ``db_fallback=False`` to refuse that silent database fallback and
         raise :class:`SnapEsUnavailable` instead when Elasticsearch can't answer
         — the safe posture on a large, DB-unindexable table where the fallback
         scan is worse than a clear failure. ``None`` (the default) defers to the
         project-wide ``SNAPADMIN_ES_DB_FALLBACK`` setting (default ``True``).
-        ES_ONLY models are unaffected (no database to fall back to).
+        ES_ONLY models ignore it (no database to fall back to).
 
         Raises ``ValueError`` for an unknown or non-term-filterable field, and
         :class:`SnapEsUnavailable` when ES is unavailable and the fallback is
@@ -2016,13 +2162,13 @@ class SnapModel(AdminGenMixin, models.Model):
                     "es_filter_failed",
                     model=cls.__name__,
                     terms=list(terms),
-                    fallback="empty"
-                    if cls.es_storage_mode == EsStorageMode.ES_ONLY
-                    else ("db" if fallback else "raise"),
+                    fallback="raise"
+                    if cls.es_storage_mode == EsStorageMode.ES_ONLY or not fallback
+                    else "db",
                     error=str(exc),
                 )
                 if cls.es_storage_mode == EsStorageMode.ES_ONLY:
-                    return cls._tag_search_backend(EsQuerySet(cls, []), "elasticsearch")
+                    cls._raise_es_only_failure("es_filter", exc)
                 es_error = exc
 
         # Database fallback — only meaningful for models with a table.
@@ -2106,14 +2252,15 @@ class SnapModel(AdminGenMixin, models.Model):
         When Elasticsearch is disabled or the query fails, a DUAL model
         recomputes each facet over the database
         (``values(field).annotate(Count)``), failing closed to empty buckets for
-        a field (or filter term) with no backing column; an ES_ONLY model
-        returns empty buckets for every requested field.
+        a field (or filter term) with no backing column. An ES_ONLY model raises
+        :class:`SnapEsUnavailable` when the query fails, and returns empty
+        buckets only when ``ELASTICSEARCH_ENABLED`` is off.
 
         Set ``db_fallback=False`` to refuse that database recompute (a full-table
         ``GROUP BY`` on an unindexed column) and raise :class:`SnapEsUnavailable`
         instead when Elasticsearch can't answer; ``None`` (the default) defers to
-        ``SNAPADMIN_ES_DB_FALLBACK`` (default ``True``). ES_ONLY models are
-        unaffected.
+        ``SNAPADMIN_ES_DB_FALLBACK`` (default ``True``). ES_ONLY models
+        ignore it.
 
         Raises ``ValueError`` if no field is given, if ``size`` is not positive,
         or for an unknown / non-term-filterable field, and
@@ -2165,13 +2312,13 @@ class SnapModel(AdminGenMixin, models.Model):
                     "es_aggregate_failed",
                     model=cls.__name__,
                     fields=list(fields),
-                    fallback="empty"
-                    if cls.es_storage_mode == EsStorageMode.ES_ONLY
-                    else ("db" if fallback else "raise"),
+                    fallback="raise"
+                    if cls.es_storage_mode == EsStorageMode.ES_ONLY or not fallback
+                    else "db",
                     error=str(exc),
                 )
                 if cls.es_storage_mode == EsStorageMode.ES_ONLY:
-                    return {name: [] for name in resolved_fields}
+                    cls._raise_es_only_failure("es_aggregate", exc)
                 es_error = exc
 
         # Database fallback — only meaningful for models with a table.
@@ -2230,12 +2377,14 @@ class SnapModel(AdminGenMixin, models.Model):
 
         When Elasticsearch is disabled or the query fails, a DUAL model falls
         back to the equivalent database ``count()`` (failing closed to ``0`` if a
-        term field has no backing column); an ES_ONLY model returns ``0``.
+        term field has no backing column). An ES_ONLY model raises
+        :class:`SnapEsUnavailable` when the query fails, and returns ``0`` only when
+        ``ELASTICSEARCH_ENABLED`` is off.
 
         Set ``db_fallback=False`` to refuse that database ``count()`` and raise
         :class:`SnapEsUnavailable` instead when Elasticsearch can't answer;
         ``None`` (the default) defers to ``SNAPADMIN_ES_DB_FALLBACK`` (default
-        ``True``). ES_ONLY models are unaffected (they return ``0``).
+        ``True``). ES_ONLY models ignore it.
 
         Raises ``ValueError`` for an unknown or non-term-filterable field, and
         :class:`SnapEsUnavailable` when ES is unavailable and the fallback is
@@ -2263,13 +2412,13 @@ class SnapModel(AdminGenMixin, models.Model):
                     "es_count_failed",
                     model=cls.__name__,
                     terms=list(terms),
-                    fallback="zero"
-                    if cls.es_storage_mode == EsStorageMode.ES_ONLY
-                    else ("db" if fallback else "raise"),
+                    fallback="raise"
+                    if cls.es_storage_mode == EsStorageMode.ES_ONLY or not fallback
+                    else "db",
                     error=str(exc),
                 )
                 if cls.es_storage_mode == EsStorageMode.ES_ONLY:
-                    return 0
+                    cls._raise_es_only_failure("es_count", exc)
                 es_error = exc
 
         # Database fallback — only meaningful for models with a table.
@@ -2348,17 +2497,19 @@ class SnapModel(AdminGenMixin, models.Model):
         *before* any document is streamed — walks the equivalent database filter
         with ``.iterator()`` instead (failing closed to nothing if a term has no
         backing column; ``source=False`` streams pks via ``values_list`` and
-        ``limit`` still applies); an ES_ONLY model yields nothing. If ES fails
-        *after* streaming has begun, the scan stops where it was rather than
-        restarting on the database and double-emitting.
+        ``limit`` still applies). If ES fails *after* streaming has begun, a DUAL
+        scan stops where it was rather than restarting on the database and
+        double-emitting. An ES_ONLY model raises :class:`SnapEsUnavailable`
+        whenever the query fails, mid-stream included, and yields nothing only
+        when ``ELASTICSEARCH_ENABLED`` is off.
 
         Set ``db_fallback=False`` to refuse the database ``.iterator()`` fallback
         and raise :class:`SnapEsUnavailable` (during iteration) when Elasticsearch
         is unavailable *before* streaming begins; ``None`` (the default) defers to
         ``SNAPADMIN_ES_DB_FALLBACK`` (default ``True``). A *mid-stream* ES failure
-        still stops rather than raising — the ``search_after`` cursor is already
-        gone, so there is no database scan to suppress there. ES_ONLY models are
-        unaffected.
+        of a DUAL scan still stops rather than raising — the ``search_after`` cursor is already
+        gone, so there is no database scan to suppress there. ES_ONLY models ignore
+        ``db_fallback``.
 
         Raises ``ValueError`` (eagerly, before iteration) for a non-positive
         ``page_size`` / ``limit`` or an unknown / non-term-filterable field, and
@@ -2417,13 +2568,20 @@ class SnapModel(AdminGenMixin, models.Model):
                     terms=list(terms),
                     produced=produced,
                     fallback="none"
-                    if (produced or cls.es_storage_mode == EsStorageMode.ES_ONLY)
-                    else ("db" if fallback else "raise"),
+                    if produced
+                    else (
+                        "raise"
+                        if cls.es_storage_mode == EsStorageMode.ES_ONLY or not fallback
+                        else "db"
+                    ),
                     error=str(exc),
                 )
                 # Once any document has been streamed the search_after position
                 # is gone, so a DB restart would double-emit — stop instead.
-                if produced or cls.es_storage_mode == EsStorageMode.ES_ONLY:
+                # An ES_ONLY scan that stops early must not pass for a complete one.
+                if cls.es_storage_mode == EsStorageMode.ES_ONLY:
+                    cls._raise_es_only_failure("es_scan", exc)
+                if produced:
                     return
                 es_error = exc
 
@@ -2572,6 +2730,10 @@ class SnapModel(AdminGenMixin, models.Model):
                 )
             except Exception as exc:
                 logger.warning("es_bulk_reindex_failed", model=cls.__name__, error=str(exc))
+                if cls.es_storage_mode == EsStorageMode.ES_ONLY:
+                    raise SnapEsUnavailable(
+                        f"{cls.__name__}: Elasticsearch could not rewrite the documents."
+                    ) from exc
                 return {"indexed": 0, "errors": [str(exc)]}
 
         if errors:
@@ -2581,6 +2743,10 @@ class SnapModel(AdminGenMixin, models.Model):
                 indexed=indexed,
                 error_count=len(cast(list, errors)),
             )
+            if cls.es_storage_mode == EsStorageMode.ES_ONLY:
+                raise SnapEsUnavailable(
+                    f"{cls.__name__}: Elasticsearch rejected {len(cast(list, errors))} document(s)."
+                )
             return {"indexed": indexed, "errors": errors}
         return {"indexed": indexed}
 
@@ -2590,17 +2756,8 @@ class SnapModel(AdminGenMixin, models.Model):
 
     @staticmethod
     def _es_delete_failures(response: object) -> int:
-        """How many documents a ``delete_by_query`` response says it could not delete.
-
-        ES answers ``200`` with a ``failures`` list when some documents were
-        not deleted (version conflicts, shard errors), so a call that did not
-        raise is not yet a cleared index (#EXT2j). The 8.x client wraps the
-        body in an ``ObjectApiResponse``; a plain ``dict`` is read as-is.
-        """
-        body = getattr(response, "body", response)
-        if not isinstance(body, dict):
-            return 0
-        return len(body.get("failures") or [])
+        """See :func:`snapadmin.retention.es_delete_failures`."""
+        return retention.es_delete_failures(response)
 
     @classmethod
     def delete_pks_from_es(cls, pks: list) -> bool:
@@ -2663,219 +2820,44 @@ class SnapModel(AdminGenMixin, models.Model):
             return False
         return True
 
-    @classmethod
-    def _delete_pks_from_es(cls, pks: list) -> bool:
-        """Deprecated private spelling of :meth:`delete_pks_from_es`.
-
-        The helper was private while the retention purge was its only caller;
-        it is the documented bulk path now, so the public name is the one to
-        use. Kept working for code written against the old spelling.
-        """
-        return cls.delete_pks_from_es(pks)
+    # The purge itself lives in snapadmin.retention, shared with plain
+    # ``@snap_model`` models. These stay as overridable delegates, and the
+    # functions call each other back through ``cls``.
 
     @classmethod
     def _retention_rules(cls) -> tuple[int | None, str, str | None]:
-        """``(retention_days, retention_field, retention_date_field)`` for this model.
-
-        Read through :func:`~snapadmin.registry.get_model_meta`, the single
-        accessor every model-level option goes through (#RFC1b), so a value can
-        come from the class, a ``@snap_model`` registry entry or a project-wide
-        setting without this method knowing the difference.
-        """
-        return (
-            get_model_meta(cls, "data_retention_days", None),
-            get_model_meta(cls, "data_retention_field", "created_at"),
-            get_model_meta(cls, "data_retention_date_field", None),
-        )
+        """See :func:`snapadmin.retention.retention_rules`."""
+        return retention.retention_rules(cls)
 
     @classmethod
     def _retention_filter(cls, now, retention_days, retention_field, date_field):
-        """The rows this model considers expired, as one ``Q``.
-
-        With no ``data_retention_date_field`` this is the historical rule and
-        nothing else: everything older than ``now - data_retention_days``
-        measured on ``data_retention_field``.
-
-        With one, that column is a deadline rather than an age. A row past its
-        own deadline goes; a row with a deadline still ahead of it stays, even
-        when it is older than the model-wide window — an expiry set per record
-        is the more specific instruction and overrides the house rule rather
-        than racing it. Only a row that declares no deadline at all (``NULL``)
-        falls back to the window, and when there is no window either it is
-        simply never purged: "no expiry declared" has to mean "keep", never
-        "delete now".
-        """
-        if not date_field:
-            cutoff = now - timedelta(days=retention_days)
-            return models.Q(**{f"{retention_field}__lt": cutoff})
-
-        expired = models.Q(**{f"{date_field}__lt": now})
-        if retention_days and retention_days > 0:
-            cutoff = now - timedelta(days=retention_days)
-            expired |= models.Q(
-                **{
-                    f"{date_field}__isnull": True,
-                    f"{retention_field}__lt": cutoff,
-                }
-            )
-        return expired
+        """See :func:`snapadmin.retention.retention_filter`."""
+        return retention.retention_filter(now, retention_days, retention_field, date_field)
 
     @staticmethod
     def _retention_es_query(now, retention_days, retention_field, date_field) -> dict:
-        """:meth:`_retention_filter` expressed as an Elasticsearch query.
-
-        The same three-way rule, since an ``ES_ONLY`` model has no table to run
-        the ``Q`` against: a ``range`` on the deadline, OR — when a model-wide
-        window is also configured — an age range restricted to documents that
-        carry no deadline at all (``must_not exists``, which is how a ``NULL``
-        reaches an index).
-        """
-        if not date_field:
-            cutoff = now - timedelta(days=retention_days)
-            return {"range": {retention_field: {"lt": cutoff.isoformat()}}}
-
-        past_deadline = {"range": {date_field: {"lt": now.isoformat()}}}
-        if not (retention_days and retention_days > 0):
-            return past_deadline
-
-        cutoff = now - timedelta(days=retention_days)
-        return {
-            "bool": {
-                "should": [
-                    past_deadline,
-                    {
-                        "bool": {
-                            "must_not": [{"exists": {"field": date_field}}],
-                            "filter": [{"range": {retention_field: {"lt": cutoff.isoformat()}}}],
-                        }
-                    },
-                ],
-                "minimum_should_match": 1,
-            }
-        }
+        """See :func:`snapadmin.retention.retention_es_query`."""
+        return retention.retention_es_query(now, retention_days, retention_field, date_field)
 
     @classmethod
     def _purge_expired_es_only(
         cls, now, retention_days, retention_field, date_field, dry_run: bool
     ) -> int:
-        """Purge expired ES_ONLY documents via a query on the retention fields.
-
-        ES_ONLY models have no DB table, so retention must run against the index
-        directly. Requires the retention field (and the per-row
-        ``data_retention_date_field``, when set) to be mapped as a date in ES.
-        A failed query, or a response listing documents it could not delete,
-        raises :class:`SnapPurgeError` — never a silent ``0``.
-        """
-        if not getattr(settings, "ELASTICSEARCH_ENABLED", False):
-            return 0
-        try:
-            es = cls.get_es_client()
-            index_name = cls.get_es_index_name()
-            body = {
-                "query": cls._retention_es_query(now, retention_days, retention_field, date_field)
-            }
-            if dry_run:
-                resp = es.count(index=index_name, body=body)
-                return resp.get("count", 0)
-            resp = es.delete_by_query(index=index_name, body=body, ignore=[404])
-        except Exception as exc:
-            # The index is this model's only copy, so a failed query is not
-            # "nothing was due" — raise, and the task/command report the model
-            # as failed instead of cleanly purged (#EXT2j).
-            logger.warning(
-                "es_purge_query_failed",
-                model=cls.__name__,
-                retention_field=retention_field,
-                error=str(exc),
-            )
-            raise SnapPurgeError(
-                f"{cls.__name__}: the Elasticsearch retention purge failed ({exc}); "
-                "expired documents may still be live and searchable."
-            ) from exc
-        failed = cls._es_delete_failures(resp)
-        if failed:
-            raise SnapPurgeError(
-                f"{cls.__name__}: Elasticsearch could not delete {failed} document(s) "
-                "due for retention; they are still live and searchable."
-            )
-        return resp.get("deleted", 0)
+        """See :func:`snapadmin.retention.purge_expired_es_only`."""
+        return retention.purge_expired_es_only(
+            cls, now, retention_days, retention_field, date_field, dry_run
+        )
 
     @classmethod
     def _purge_expired_files(cls, qs, purging_pks: set) -> None:
-        """Delete :attr:`data_retention_files` storage objects for the rows in ``qs``.
-
-        Called **before** ``qs.delete()`` (see :meth:`purge_expired`'s docstring)
-        so a file-deletion failure leaves the row — and therefore the file's
-        name — intact and the purge retryable on the next run. A missing file
-        (already gone from storage) is treated as already-done, not a failure.
-
-        A path still referenced by another **live** row is skipped — deleting it
-        would orphan that other row's file — and only logged, never counted as a
-        failure. ``purging_pks`` (every pk in this same purge batch) is excluded
-        from that "still referenced" check: two expiring rows that happen to
-        share one path must not skip each other forever just because each still
-        sees the other one, not-yet-deleted, in the database.
-
-        A genuine storage error raises :class:`SnapPurgeError`, mirroring the
-        Elasticsearch-mirror failure below, so it reaches the caller's error
-        report (``purge_expired_data``'s ``errors`` dict) instead of only a log
-        line — the same rule #OPS2 applies to a task summary.
-        """
-        file_fields = getattr(cls, "data_retention_files", None) or []
-        if not file_fields:
-            return
-        # One "still referenced elsewhere" check per distinct (field, path) —
-        # the shared-file rule (#RET2c) costs one extra query per distinct path,
-        # not one per row.
-        checked: dict[tuple[str, str], bool] = {}
-        failures: list[str] = []
-        for row in qs.iterator():
-            for field_name in file_fields:
-                field_file = getattr(row, field_name, None)
-                path = getattr(field_file, "name", "") if field_file else ""
-                if not path:
-                    continue
-                key = (field_name, path)
-                if key not in checked:
-                    # The rule the replace/delete cleanup shares (#EXT3d): any row
-                    # outside this batch, through the base manager, keeps the file.
-                    checked[key] = snapfields._file_referenced(
-                        cls, field_name, path, exclude_pks=purging_pks
-                    )
-                if checked[key]:
-                    logger.info(
-                        "snapadmin.purge.file_shared_skip",
-                        model=cls.__name__,
-                        field=field_name,
-                        path=path,
-                    )
-                    continue
-                try:
-                    # `path` is non-empty only when field_file is a real file.
-                    storage = cast(Any, field_file).storage
-                    if storage.exists(path):
-                        storage.delete(path)
-                except Exception as exc:
-                    logger.error(
-                        "snapadmin.purge.file_delete_failed",
-                        model=cls.__name__,
-                        field=field_name,
-                        path=path,
-                        error=str(exc),
-                    )
-                    failures.append(f"{field_name}={path}: {exc}")
-        if failures:
-            raise SnapPurgeError(
-                f"{cls.__name__}: {len(failures)} file(s) could not be deleted "
-                "during retention purge (rows kept intact so the purge is "
-                "retryable): " + "; ".join(failures)
-            )
+        """See :func:`snapadmin.retention.purge_expired_files`."""
+        retention.purge_expired_files(cls, qs, purging_pks)
 
     @classmethod
     def purge_expired(cls, *, now=None, dry_run: bool = False) -> SnapPurgeResult:
         """Delete records past this model's retention rules (GDPR).
 
-        Two rules, either or both configured — see :meth:`_retention_filter`
+        Two rules, either or both configured — see :func:`~snapadmin.retention.retention_filter`
         for how they combine. ``data_retention_days`` is the model-wide window,
         an age measured on ``data_retention_field``;
         :attr:`data_retention_date_field` is a per-row deadline, a column each
@@ -2887,7 +2869,7 @@ class SnapModel(AdminGenMixin, models.Model):
         * ``ES_ONLY`` — delete the matching documents from Elasticsearch.
 
         When :attr:`data_retention_files` names storage-backed fields, their
-        files are deleted **before** the rows — see :meth:`_purge_expired_files`
+        files are deleted **before** the rows — see :func:`~snapadmin.retention.purge_expired_files`
         for the shared-file and failure rules. ``ES_ONLY`` models never carry
         files (see the attribute's docstring: no DB table means no field to
         read a path from), so the file pass only runs for ``DB_ONLY``/``DUAL``.
@@ -2914,108 +2896,12 @@ class SnapModel(AdminGenMixin, models.Model):
         happened by the time this is raised, which is a known limitation of
         purging across heterogeneous stores.
         """
-        retention_days, retention_field, date_field = cls._retention_rules()
-        if not date_field and not (retention_days and retention_days > 0):
-            return SnapPurgeResult(0)
-
-        now = now or timezone.now()
-
-        if cls.es_storage_mode == EsStorageMode.ES_ONLY:
-            return SnapPurgeResult(
-                cls._purge_expired_es_only(
-                    now, retention_days, retention_field, date_field, dry_run
-                )
-            )
-
-        # Retention is time-based, not tenant-based: an expired row is purged
-        # regardless of which tenant it belongs to, so this sweep is one of
-        # the few legitimately cross-tenant operations (#FUT1b) — it must see
-        # every tenant's rows, never only the caller's (there usually is no
-        # caller; this runs from a scheduled task with no request in hand).
-        from snapadmin.tenancy import _background_context
-
-        with _background_context(cls, "retention"):
-            qs = cls.objects.filter(
-                cls._retention_filter(now, retention_days, retention_field, date_field)
-            )
-            if dry_run:
-                return SnapPurgeResult(qs.count())
-
-            purging_pks = set(qs.values_list("pk", flat=True))
-
-            if cls.es_storage_mode == EsStorageMode.DUAL:
-                # One bulk ES call below, not one per purged row: the purge
-                # already holds every pk, and it needs the return value the
-                # per-row receiver cannot give it.
-                with suppress_es_delete_receiver():
-                    deleted_pks, kept_pks = cls._delete_expired_rows(qs, purging_pks)
-                if deleted_pks and not cls.delete_pks_from_es(list(deleted_pks)):
-                    raise SnapPurgeError(
-                        f"{cls.__name__}: {len(deleted_pks)} row(s) deleted from the database, "
-                        "but the Elasticsearch mirror could not be cleared; personal "
-                        "data may still be live and searchable via ES."
-                    )
-            else:
-                deleted_pks, kept_pks = cls._delete_expired_rows(qs, purging_pks)
-
-            if kept_pks:
-                logger.warning(
-                    "retention_purge_skipped_protected",
-                    model=cls._meta.label,
-                    skipped=len(kept_pks),
-                    purged=len(deleted_pks),
-                )
-            return SnapPurgeResult(len(deleted_pks), len(kept_pks))
+        return retention.purge_expired(cls, now=now, dry_run=dry_run)
 
     @classmethod
     def _delete_expired_rows(cls, qs, purging_pks: set) -> tuple[set, set]:
-        """Delete the due rows in ``qs`` — files first — and return ``(deleted, kept)`` pks.
-
-        The common case is one bulk delete, exactly as before. When a
-        ``PROTECT``/``RESTRICT`` foreign key would refuse it (#EXT2a), one due
-        row that is still referenced must not cost the model its whole run:
-        rows are then deleted one at a time, in passes, so a due subtree loses
-        its leaves first and its parents on a later pass, and a row still
-        protected after a pass that deleted nothing is kept for the next run.
-
-        Deletability is established with Django's own ``Collector`` *before*
-        a row's files are touched — the file pass must never run for a row
-        that then survives, or the row would point at a file that is gone.
-        """
-        from django.db import router
-        from django.db.models.deletion import Collector, ProtectedError, RestrictedError
-
-        using = router.db_for_write(cls)
-
-        def deletable(rows) -> bool:
-            try:
-                Collector(using=using, origin=rows).collect(rows)
-            except (ProtectedError, RestrictedError):
-                return False
-            return True
-
-        if deletable(qs):
-            cls._purge_expired_files(qs, purging_pks)
-            qs.delete()
-            return set(purging_pks), set()
-
-        remaining = set(purging_pks)
-        deleted: set = set()
-        progress = True
-        while remaining and progress:
-            progress = False
-            for pk in sorted(remaining, key=str):
-                row = cls.objects.filter(pk=pk)
-                if not deletable(row):
-                    continue
-                # Only this row is being purged now: a file it shares with a
-                # row that stays must count as still referenced.
-                cls._purge_expired_files(row, {pk})
-                row.delete()
-                remaining.discard(pk)
-                deleted.add(pk)
-                progress = True
-        return deleted, remaining
+        """See :func:`snapadmin.retention.delete_expired_rows`."""
+        return retention.delete_expired_rows(cls, qs, purging_pks)
 
     # ------------------------------------------------------------------
     # Human-readable representation
@@ -3048,10 +2934,10 @@ def _retention_configured(model: type) -> bool:
     ends up honoured by two of them. A per-row ``data_retention_date_field``
     counts on its own: a table where every row carries its own deadline needs
     no model-wide window, and skipping it for lack of one would leave it
-    growing forever.
+    growing forever. A plain model counts only with its own ``@snap_model``
+    retention keywords (:func:`snapadmin.retention.is_configured`).
     """
-    days = get_model_meta(model, "data_retention_days", None)
-    return bool(get_model_meta(model, "data_retention_date_field", None)) or bool(days and days > 0)
+    return retention.is_configured(model)
 
 
 # ===========================================================================
@@ -3209,29 +3095,6 @@ _SNAP_MODEL_UNEXPOSED_ATTRIBUTES: frozenset[str] = frozenset(
         "es_index_settings",
         "es_auto_mapping",
         "es_query_routing",
-        # GDPR retention — needs a shared purge_expired attachment (#RFC1g row 2).
-        "data_retention_days",
-        "data_retention_field",
-        "data_retention_files",
-        "data_retention_date_field",
-        # Generated admin — needs register_admin()/get_admin_fields() refactored
-        # onto get_model_meta() before these mean anything for a plain model
-        # (#RFC1g row 3).
-        "admin_enabled",
-        "admin_read_only",
-        "admin_sections",
-        "admin_list_display_pk",
-        "admin_tabs",
-        "snap_inlines",
-        "admin_mixins",
-        "js_admin_files",
-        "css_admin_files",
-        "compressed_fields",
-        "warn_unsaved_form",
-        "list_filter_submit",
-        "list_per_page",
-        "list_max_show_all",
-        "show_full_result_count",
     }
 )
 
@@ -3252,6 +3115,24 @@ def snap_model(
     is_data_subject: bool = _UNSET,
     subject_identifier: str | None = _UNSET,
     shard_key: str | bool | None = _UNSET,
+    data_retention_days: int | None = _UNSET,
+    data_retention_field: str = _UNSET,
+    data_retention_files: Sequence[str] | None = _UNSET,
+    data_retention_date_field: str | None = _UNSET,
+    admin_enabled: bool = _UNSET,
+    admin_read_only: bool = _UNSET,
+    admin_list_display_pk: bool | None = _UNSET,
+    admin_tabs: Sequence[Mapping[str, Any]] = _UNSET,
+    snap_inlines: Sequence[type] = _UNSET,
+    admin_mixins: Sequence[type] = _UNSET,
+    js_admin_files: str | Sequence[str] = _UNSET,
+    css_admin_files: str | Sequence[str] = _UNSET,
+    compressed_fields: bool = _UNSET,
+    warn_unsaved_form: bool = _UNSET,
+    list_filter_submit: bool = _UNSET,
+    list_per_page: int = _UNSET,
+    list_max_show_all: int = _UNSET,
+    show_full_result_count: bool = _UNSET,
 ) -> Callable[[type[models.Model]], type[models.Model]]:
     """Opt a plain ``django.db.models.Model`` into SnapAdmin, without subclassing.
 
@@ -3290,15 +3171,36 @@ def snap_model(
       created on ``post_migrate``. ``snapadmin_reindex`` will not select it. That is
       why this decorator accepts no ``es_*`` keywords: storing them would promise
       indexing that never happens.
-    * **No retention purge.** No ``purge_expired()``, so neither the
-      ``snapadmin_purge_expired_data`` command nor the ``purge_expired_data`` task
-      touches it — hence no ``data_retention_days``/``data_retention_files``
-      keyword either.
-    * **No generated admin.** ``SnapModel.register_all_admins()`` skips it: without
-      ``Snap*Field`` flags there is nothing to derive fieldsets, list columns or
-      filters from. Register a ``ModelAdmin`` for it yourself, as usual.
     * **No admin niceties** that live on the base class — ``formatted_id``, the
       audit/PII ``save()`` hooks, ``admin_overrides``.
+
+    **Generated admin — opt-in.** ``admin_enabled=True`` makes
+    ``SnapModel.register_all_admins()`` generate a ``ModelAdmin`` with the same
+    masking, field guards, audit trail and theme as a ``SnapModel``'s; without it
+    the model gets none. The form shows every editable field, the list the primary
+    key plus the first five simple columns (no relation, text, JSON, binary, file
+    or encrypted field), the search box ``search_fields``; a field wrapped in
+    ``snap_field()`` follows its flags, and relations use a plain select unless
+    ``autocomplete=True``. Only the keyword enables it: a class attribute, a
+    ``SNAPADMIN_*`` setting or a parent model never does. A ``ModelAdmin``
+    registered by hand first wins; ``@admin.register`` afterwards raises Django's
+    ``AlreadyRegistered``, so remove one of the two or register yours first.
+
+    **Retention purge — permanent deletion.** Passing ``data_retention_days`` or
+    ``data_retention_date_field`` to a plain model attaches ``purge_expired()``,
+    which the ``purge_expired_data`` task and the
+    ``snapadmin_purge_expired_data`` command then run::
+
+        @snap_model(subject_path=None, data_retention_days=365,
+                    data_retention_field="counted_at", data_retention_files=["scan"])
+
+    Rows are read and deleted through an unfiltered ``QuerySet``: rows a custom
+    ``objects`` manager hides (soft-deleted ones) are **deleted too**. Only the
+    keywords count: class attributes and ``SNAPADMIN_DATA_RETENTION_*`` settings
+    never enable or change the purge of a plain model, a proxy or child class is
+    not configured by its parent's keywords, and an existing ``purge_expired``
+    is never replaced (the sweep calls yours). A ``tenant_scoped`` model is
+    purged across all tenants, like a ``SnapModel``.
 
     Needing any of those means subclassing :class:`SnapModel` (or adding an
     explicit manager and hooks of your own); everything above stays reachable by
@@ -3358,9 +3260,40 @@ def snap_model(
         (``SNAPADMIN_SHARDING['SHARD_KEY']``). Left unset, the model is
         untouched by sharding, mirroring ``tenant_scoped``. Inert unless
         ``SNAPADMIN_SHARDING['ENABLED']`` is also ``True``.
+    :param data_retention_days: Purge rows older than this many days; ``None``
+        or ``0`` disables the window.
+    :param data_retention_field: Date/DateTimeField the age is measured on
+        (default ``"created_at"``).
+    :param data_retention_files: FileField names whose stored files are deleted
+        with the rows.
+    :param data_retention_date_field: Date/DateTimeField holding each row's own
+        deadline.
+    :param admin_enabled: Generate the admin (default ``False`` for a plain
+        model). The keywords below only take effect with it (``snapadmin.W042``)
+        and default to the :class:`SnapModel` attribute of the same name:
+        ``admin_read_only``, ``admin_list_display_pk``, ``admin_tabs``,
+        ``snap_inlines``, ``admin_mixins``, ``js_admin_files``,
+        ``css_admin_files``, ``compressed_fields``, ``warn_unsaved_form``,
+        ``list_filter_submit``, ``list_per_page``, ``list_max_show_all``,
+        ``show_full_result_count``.
     :raises TypeError: if applied to anything that is not a ``models.Model``
-        subclass.
+        subclass, or a retention or admin keyword has the wrong type.
+    :raises ValueError: if ``data_retention_days`` is negative.
     """
+    retention_given: dict[str, Any] = {
+        name: value
+        for name, value in (
+            ("data_retention_days", data_retention_days),
+            ("data_retention_field", data_retention_field),
+            ("data_retention_files", data_retention_files),
+            ("data_retention_date_field", data_retention_date_field),
+        )
+        if value is not _UNSET
+    }
+    retention.validate_keywords(retention_given)
+    if retention_given.get("data_retention_files") is not None:
+        retention_given["data_retention_files"] = list(retention_given["data_retention_files"])
+
     meta: dict[str, Any] = {
         "api_exclude_fields": _as_list(api_exclude_fields),
         "api_write_fields": _as_list(api_write_fields),
@@ -3378,17 +3311,49 @@ def snap_model(
         "shard_key": shard_key,
     }
     given = {name: value for name, value in meta.items() if value is not _UNSET}
+    admin_given = {
+        name: value
+        for name, value in (
+            ("admin_enabled", admin_enabled),
+            ("admin_read_only", admin_read_only),
+            ("admin_list_display_pk", admin_list_display_pk),
+            ("admin_tabs", admin_tabs),
+            ("snap_inlines", snap_inlines),
+            ("admin_mixins", admin_mixins),
+            ("js_admin_files", js_admin_files),
+            ("css_admin_files", css_admin_files),
+            ("compressed_fields", compressed_fields),
+            ("warn_unsaved_form", warn_unsaved_form),
+            ("list_filter_submit", list_filter_submit),
+            ("list_per_page", list_per_page),
+            ("list_max_show_all", list_max_show_all),
+            ("show_full_result_count", show_full_result_count),
+        )
+        if value is not _UNSET
+    }
+    given.update(admin_gen._validate_admin_keywords(admin_given))
 
     def decorator(model: type[models.Model]) -> type[models.Model]:
         if not (isinstance(model, type) and issubclass(model, models.Model)):
             raise TypeError(
                 f"@snap_model can only decorate a django.db.models.Model subclass, got {model!r}."
             )
-        register(model, **given)
+        entry = {**given, **retention_given}
+        enables_purge = not is_snap_model(model) and (
+            "data_retention_days" in retention_given
+            or "data_retention_date_field" in retention_given
+        )
+        if enables_purge:
+            # All four, explicitly: a key left out would fall through
+            # get_model_meta to a project-wide SNAPADMIN_DATA_RETENTION_* setting.
+            entry = {**retention.RETENTION_DEFAULTS, **entry}
+        register(model, **entry)
+        if enables_purge and not hasattr(model, "purge_expired"):
+            model.purge_expired = classmethod(retention.attached_purge_expired)  # type: ignore[attr-defined]
         logger.debug(
             "snap_model_registered",
             model=f"{model._meta.app_label}.{model.__name__}",
-            settings=sorted(given),
+            settings=sorted(entry),
         )
         return model
 
@@ -3408,6 +3373,7 @@ def snap_property(
     safe_html: bool = False,
     tab: str | Promise | None = None,
     row: str | None = None,
+    help_text: str | Promise = "",
 ) -> Callable[[Callable[[models.Model], Any]], "snapfields.SnapFunctionField"]:
     """Turn a method into a computed, display-only admin column.
 
@@ -3448,15 +3414,8 @@ def snap_property(
     either way. It never appears in ``_meta.get_fields()`` and produces no
     migration, on both routes.
 
-    **What still differs between the two doors is the surface, not the
-    computation.** A :class:`SnapModel` subclass renders the column immediately
-    (``get_admin_fields()`` puts it in ``list_display``, escaped like any other
-    ``safe_html=False`` value). A plain model decorated with :func:`snap_model`
-    has no ``register_admin()``/``get_admin_fields()`` at all yet — that gap is
-    #RFC1g3, not this task — so the same ``@snap_property`` there computes
-    correctly (``field.get_display_value(instance)`` returns the right value
-    today, right now) but has nowhere to display until #RFC1g3 ships. Recording
-    the value here rather than promising a render that does not exist yet.
+    **On a plain model** the column is shown by the generated admin, which the
+    model opts into with ``@snap_model(admin_enabled=True)``.
 
     :param verbose_name: Column heading. Defaults to the method name with
         underscores turned into spaces, matching Django's own field default.
@@ -3483,6 +3442,7 @@ def snap_property(
             safe_html=safe_html,
             tab=tab,
             row=row,
+            help_text=help_text,
         )
 
     return decorator
@@ -3545,3 +3505,11 @@ def run_reindex(*, chunk_size: int = 500) -> dict:
 
 # Signals for Elasticsearch are now handled by SnapModel.save() and delete()
 # to better support ES_ONLY mode and ensure correct transaction handling.
+
+
+def __getattr__(name: str) -> Any:
+    # UNFOLD_INSTALLED stays importable from here without deciding the theme at
+    # import time (see snapadmin.admin_gen).
+    if name == "UNFOLD_INSTALLED":
+        return admin_gen.UNFOLD_INSTALLED
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -36,6 +36,7 @@ from django.utils import timezone
 from snapadmin import __version__, crypto
 from snapadmin.backup import (
     PART_PREFIXES,
+    _time_order,
     BackupConfig,
     BackupError,
     FETCH_FUNCTIONS,
@@ -94,7 +95,7 @@ def list_bundles(destination: str | None, config: BackupConfig) -> list[str]:
     else:
         names = LIST_FUNCTIONS[destination](config)
     manifest_prefix = PART_PREFIXES["manifest"]
-    return sorted(name for name in names if name.startswith(manifest_prefix))
+    return sorted((name for name in names if name.startswith(manifest_prefix)), key=_time_order)
 
 
 def _fetch_one(destination: str | None, name: str, target_dir: Path, config: BackupConfig) -> Path:

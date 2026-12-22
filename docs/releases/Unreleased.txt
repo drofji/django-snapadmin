@@ -12,4 +12,197 @@ Every release carries a `Breaking` heading, including a pre-release. If nothing 
 Breaking
 --------
 
-None.
+* **``api_field_permissions`` now applies in the Django admin and in export files.** A field a user may
+  not read is gone from the list, form, search, filters, ordering, history, audit diffs and export
+  columns (header included); one they may not write is read-only; adding is refused when such a field is
+  required and has no default. A subject request fails if its operator may not read a column. Check: every
+  role that works with a guarded field in the admin or downloads exports holds the named permission, and
+  code reading export files by column position. Superusers are unaffected.
+
+* **``PIIMaskingAdminMixin`` protects hand-written admins like generated ones.** Masked fields no longer
+  match in search, filters, lookups or date drill-down, and leave the change form. Check admins that
+  relied on editing or searching them; grant ``snapadmin.view_raw_pii`` where that is intended.
+
+* **What was announced for removal at 1.0 is removed.** The ``skipped: True`` key of an unclaimed
+  import job's summary (use ``outcome == "job_skipped"``), ``SnapModel._delete_pks_from_es()`` (use
+  ``delete_pks_from_es()``) and ``SnapModel.admin_sections``. A model still setting ``admin_sections``
+  fails ``manage.py check`` with ``snapadmin.E032`` (``W026`` is retired): delete it and use the fields'
+  ``tab`` / ``row`` or ``admin_overrides["fieldsets"]``.
+
+* **``ES_ONLY``: an outage is no longer "not found".** ``get()`` raises ``SnapEsUnavailable`` (REST
+  ``503``) instead of ``DoesNotExist``. ``snapadmin_subject_request`` exits non-zero and names the model
+  when it cannot read or erase an ``ES_ONLY`` model.
+
+* **A project that overrides ``es_search()`` or ``snap_search()`` must accept ``fields``.** The REST and
+  GraphQL APIs pass it when a field is hidden from the caller (see *Security*); an override without the
+  parameter then fails with a ``TypeError``. Add ``fields=None`` and pass it on to ``super()``.
+  Projects that do not override these methods need no change.
+
+* **``ES_ONLY`` writes fail loudly.** ``save()``, ``delete()`` and ``es_reindex_all()`` raise
+  ``snapadmin.es.SnapEsUnavailable`` when Elasticsearch refuses (unreachable, missing index, rejected
+  document); it was only logged and the write was lost. Catch it where your code writes. ``DUAL`` models
+  are unchanged, and with ``ELASTICSEARCH_ENABLED=False`` nothing is stored and nothing raises, as before.
+
+* **``ES_ONLY`` queries no longer report failure as "no data".** ``es_filter()``, ``es_aggregate()``,
+  ``es_count()`` and ``es_scan()`` raise ``SnapEsUnavailable`` on a failed query instead of returning
+  empty results or ``0``. So does ``es_search()``, and with it ``Model.objects``: the REST list,
+  ``/count/`` and ``?search=`` answer ``503`` in an outage instead of an empty page. Only an index that
+  does not exist yet still searches as empty.
+
+* **The default export directory moved out of ``MEDIA_ROOT``** to ``BASE_DIR/snapadmin_exports``. If web
+  and worker run in separate containers, set ``SNAPADMIN_EXPORT_DIR`` to a shared private volume, or
+  downloads answer ``410``. Files already under ``MEDIA_ROOT/snapadmin_exports`` are still downloaded and
+  purged while neither ``SNAPADMIN_EXPORT_DIR`` nor ``SNAPADMIN_EXPORT_STORAGE`` is set; they remain
+  reachable by URL until you delete them.
+
+* **An argument a computed column cannot use raises ``TypeError``.** ``SnapFunctionField`` and
+  ``SnapStatusBadgeField`` ignored it and ``snapadmin.W033`` (now retired) reported it. Remove the argument
+  the message names. Migrations are unaffected: computed columns never appear in one.
+
+* **``data_retention_*`` on a ``SnapModel`` is validated** (``snapadmin.E031``), and the purge of a model
+  with an invalid value raises ``SnapPurgeError`` before deleting anything. Some of these used to work by
+  accident and must be corrected: a float or ``True``/``False`` as ``data_retention_days``, and a set or
+  generator as ``data_retention_files`` (use a list or tuple). Others silently did less than declared: a
+  string as ``data_retention_files`` deleted rows but kept their files.
+
+Added
+-----
+
+* **Generated admin for plain ``@snap_model`` models (opt-in).** ``@snap_model(admin_enabled=True)``
+  makes ``register_all_admins()`` build an admin with the same masking, field guards, audit trail and
+  theme as a ``SnapModel``'s; the other admin options (``admin_read_only``, ``list_per_page``,
+  ``admin_mixins``, ...) are now keywords too. Off by default; a ``ModelAdmin`` registered by hand
+  first wins. ``snapadmin.W042`` reports admin keywords passed without ``admin_enabled=True``.
+
+* **The OpenAPI schema declares the API token scheme** (``snapadminToken``) when drf-spectacular is
+  installed, so Swagger UI shows *Authorize*. A project's own extension for the class still wins and may
+  be deleted.
+
+* **``snapadmin.I003``** lists the Snap fields that are nullable only because ``required`` defaults to
+  ``False``. No default and no column changes. State ``required=True`` or ``null=True, blank=True``
+  (``blank=True`` alone for a defaulted boolean).
+
+* **``help_text`` on ``SnapFunctionField`` and ``SnapStatusBadgeField``**, shown under the value on the
+  change form; HTML is rendered, as with Django's own ``help_text``.
+
+* **``SNAPADMIN_TENANT_MODEL``** (default ``None``) and **``snapadmin.W040``**: a registered model with a
+  direct relation to the tenant model and no ``tenant_scoped`` declaration. ``tenant_scoped = False`` opts out.
+
+* **``snapadmin_db_backup --ad-hoc`` and ``--label TEXT``.** ``--ad-hoc`` backs up without moving the
+  schedule, so planned runs happen as planned. ``--label`` tags the database dump and manifest names
+  (1-40 of ``A-Z a-z 0-9 . _ -``, not starting with ``.`` or ``-``). Both share retention with scheduled
+  backups. Without the flags nothing changes.
+
+* **``SNAPADMIN_LIMITS_CLOCK``** (default ``time.time``): a callable or dotted path returning epoch
+  seconds for ``snapadmin.limits`` windows, for tests. A value that cannot be called is ``snapadmin.E029``.
+
+* **``es_search()`` and ``snap_search()`` take ``fields=``**, an allowlist of field names the term may
+  match, on Elasticsearch and on the database fallback alike. The default ``None`` keeps the previous
+  behaviour; a term with no field left matches nothing.
+
+* **GDPR retention for plain ``@snap_model`` models.** ``data_retention_days``,
+  ``data_retention_field`` (default ``created_at``), ``data_retention_files`` and
+  ``data_retention_date_field`` are now decorator keywords, for example
+  ``@snap_model(subject_path=None, data_retention_days=365, data_retention_field="counted_at")``.
+  **Rows are deleted permanently**, including ones a custom manager hides (soft-deleted rows); run
+  ``snapadmin_purge_expired_data --dry-run`` first. Only the keywords enable it: class attributes and
+  ``SNAPADMIN_DATA_RETENTION_*`` settings never do (a plain model with its own ``purge_expired`` and
+  only such a value is no longer swept). New checks: ``snapadmin.E030`` (missing or wrong-typed
+  field) and ``snapadmin.W038`` (class attributes without keywords).
+
+Fixed
+-----
+
+* **The Unfold theme is recognised from ``unfold.apps.BasicAppConfig``** and any other ``AppConfig`` path
+  of the app, not only from the literal ``"unfold"``.
+
+* **A custom user model that imports SnapAdmin keeps the theme.** Importing ``snapadmin.models`` no
+  longer imports ``unfold.admin``, which needed the user model before it existed.
+
+* **Quotas on database and file caches expired early.** Django's ``incr()`` there re-saves a key with
+  the cache's default timeout, so a longer fixed window or a concurrency slot was forgotten and granted
+  again.
+
+* **The admin's bulk delete on an ``ES_ONLY`` model deleted nothing**; ``filter(pk__in=...)`` works now.
+
+* **``snapadmin_subject_request`` read only the first ``SNAPADMIN_ES_SEARCH_LIMIT`` documents** of an
+  ``ES_ONLY`` model, and ended in a traceback when Elasticsearch failed during deletion.
+
+* **A wrong ``data_retention_*`` value on a ``SnapModel`` is reported at start-up**, not first in the purge.
+
+* **``ES_ONLY`` ids overflowed the index mapping.** ``id`` is now mapped as ``long`` (your own
+  ``es_mapping["id"]`` still wins). An index created earlier keeps ``integer``, which cannot be changed in
+  place: set a new ``es_index_name``, run ``migrate``, copy the documents with Elasticsearch's
+  ``_reindex`` API while writes are stopped, then drop the old index.
+
+* **REST create and ``Model.objects.create()`` on ``ES_ONLY`` models** raised ``AttributeError``.
+
+* **A refused ``ES_ONLY`` write is a ``503`` over REST**, an error message in the admin and a failed row
+  in an import, never a success.
+
+* **A backup skipped as not due although it is overdue no longer goes unnoticed.** The due-check logs
+  ``backup_overdue`` and lists the destinations under ``overdue`` in its summary.
+
+* **A manual backup can keep the planned schedule.** With ``SNAPADMIN_BACKUP_ALIGN_TO_SCHEDULE`` a manual
+  run advanced the slot and the next nightly backup was skipped; use ``--ad-hoc``.
+
+* **Development checks work again with Celery 5.7 and django-unfold 0.113.** A test built a crontab
+  date that Celery 5.7 now rejects, and django-unfold 0.113 started shipping type information that
+  ``mypy`` reported on. No runtime change.
+
+* **``ES_ONLY`` models can be exported.** Every export of one failed (``'EsQuerySet' object has no
+  attribute 'values'``), so a subject export including one was always incomplete. Rows are now streamed
+  from the index, with the stored columns (the primary key and the mapped fields). A filter is an exact
+  value or ``pk``/``id`` (``__in``); any other fails the job. Such a job does not resume, and an outage
+  fails it and leaves no file. The streaming ``.../export/`` endpoint no longer stops silently at
+  ``SNAPADMIN_ES_SEARCH_LIMIT`` for such a model, and answers ``503`` instead of an empty file in an
+  outage; with ``?search=`` that limit still applies.
+
+* **An ``ES_ONLY`` admin page opened during an outage** showed a server error; it now redirects to the
+  admin index with a message. Only admins that can write ``ES_ONLY`` rows run a ``POST`` in a
+  transaction.
+
+Security
+--------
+
+* **Field read guards hold in the admin.** ``api_field_permissions`` was not applied there, and a
+  hand-written admin with ``PIIMaskingAdminMixin`` could still be searched and filtered by masked fields.
+
+* **Export files leave out columns the requester may not read.** They contained every column.
+
+* **Export files were written under ``MEDIA_ROOT`` by default.** A project serving its media exposed
+  them by URL. The default moved (see *Breaking*), and ``snapadmin.W039`` warns when the export directory
+  is inside ``MEDIA_ROOT`` or ``STATIC_ROOT``. Move or delete the old files.
+
+* **``limits.reserve()`` offers a sliding window.** The fixed window lets almost twice the limit through
+  across a bucket boundary. Pass ``sliding=True`` for logins, tokens and codes: no window of the period's
+  length then grants more than the limit. The default is unchanged, so existing calls need the flag.
+
+* **A search routed to Elasticsearch no longer matches fields hidden from the caller.** Affected: models
+  with ``es_storage_mode`` ``DUAL`` or ``ES_ONLY`` that have masked or read-guarded
+  (``api_field_permissions``) text fields. REST ``?search=`` and GraphQL ``search:`` sent every mapped
+  text field to Elasticsearch (and, during an outage, every admin search field to the database), so a
+  match or no-match revealed the hidden value. Both now search only the fields the caller may see, as the
+  database path already did. A mapping key that is not a model field (a property, a computed or derived
+  name such as ``email_suggest``) is not searched for a caller with anything hidden, and neither is an
+  index with no mapped text field. When no field is left, REST answers ``400`` (no rows with strict
+  query parameters off) and GraphQL an error. Upgrade; no reindex is needed.
+
+* **The admin no longer matches masked fields.** For staff without PII access, the generated admins and
+  SnapAdmin's own (error log, audit log, API tokens) searched masked fields in the changelist and in
+  autocomplete, filtered on them through ``?field=value`` and their list filters, and offered a date
+  drill-down on them, so a match or no-match revealed the value. All of these now leave masked fields
+  out: a lookup on one answers ``400``, and a search with no field left returns no rows. A masking
+  rule's ``permission`` unlocks its field here as in the changelist. A hand-written ``ModelAdmin``
+  using ``PIIMaskingAdminMixin`` is not covered yet. PII-privileged users see no change.
+
+* **Background export filters refuse fields the caller may not read.** ``POST /api/exports/`` rejected
+  masked fields but accepted ``api_field_permissions`` read-guarded ones, and a masked or guarded
+  foreign key through its column (``customer_id``); ``total_rows`` then revealed match or no-match.
+  Both are now refused like a masked field. The exported columns are unchanged.
+
+* **Inline rows' admin history stored masked values raw.** Editing an inline of a generated admin (or a
+  ``SnapSaveMixin`` one) wrote ``field: 'old' -> 'new'`` with the stored values, readable on that row's
+  history page. New lines are masked like the parent's. **Lines already in ``django_admin_log`` stay
+  raw**: the history page redacts them only for a viewer who fails an ``api_field_permissions`` read
+  guard of that model, not for one who merely lacks PII access. Delete or rewrite old rows if that matters.

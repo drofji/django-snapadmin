@@ -12,6 +12,86 @@ the `0.x` beta series.
 
 ## Unreleased
 
+### Breaking
+- `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
+  read-only-for-you fields are read-only, a subject request fails on an unreadable column. Grant the
+  named permissions to roles that need the fields.
+- `PIIMaskingAdminMixin` hides masked fields from search, filters, lookups and the change form of
+  hand-written admins too.
+- Removed, as announced for 1.0: the `skipped: True` key of an unclaimed import job's summary (use
+  `outcome == "job_skipped"`), `SnapModel._delete_pks_from_es()` (use `delete_pks_from_es()`) and
+  `SnapModel.admin_sections`. A model still setting `admin_sections` is now the error `snapadmin.E032`
+  (`W026` is retired): delete it and use the fields' `tab` / `row` or `admin_overrides["fieldsets"]`.
+- `ES_ONLY`: `get()` raises `SnapEsUnavailable` (REST `503`), not `DoesNotExist`, when Elasticsearch
+  fails. `snapadmin_subject_request` exits non-zero when it cannot read or erase an `ES_ONLY` model.
+- A project that overrides `es_search()` / `snap_search()` must accept the new `fields` parameter: the
+  APIs pass it when a field is hidden from the caller.
+- `ES_ONLY` models: `save()`, `delete()` and `es_reindex_all()` raise `SnapEsUnavailable` when
+  Elasticsearch refuses the write (it was only logged). Catch it where you write.
+- `ES_ONLY` models: `es_filter()`, `es_aggregate()`, `es_count()` and `es_scan()` raise
+  `SnapEsUnavailable` on a failed query (they returned empty / `0`). So do `es_search()` and
+  `Model.objects` (REST list, `/count/`, `?search=`: `503`), unless the index does not exist yet.
+- Without `SNAPADMIN_EXPORT_DIR`, exports go to `BASE_DIR/snapadmin_exports`, no longer under
+  `MEDIA_ROOT`. Web and worker in separate containers: set it to a shared private volume.
+
+- An argument a `SnapFunctionField` / `SnapStatusBadgeField` cannot use raises `TypeError` (was ignored;
+  `W033` is retired). Remove it.
+- Invalid `data_retention_*` on a `SnapModel` is `snapadmin.E031` and the purge refuses that model. A float
+  or boolean `data_retention_days`, or a set as `data_retention_files`, used to work: correct them.
+
+### Added
+- Opt-in generated admin for plain models: `@snap_model(admin_enabled=True)`, with the admin options as
+  keywords; `snapadmin.W042` reports them without it.
+- With drf-spectacular installed, the OpenAPI schema declares the API token scheme
+  (`snapadminToken`). A project's own extension for the class still wins and may be deleted.
+- `snapadmin.I003`: Snap fields nullable without `required`, `null` or `blank` being passed.
+- `help_text` on computed columns, shown on the change form.
+- `SNAPADMIN_TENANT_MODEL` and `snapadmin.W040`: models pointing at the tenant model without
+  `tenant_scoped` (`False` opts out).
+- `snapadmin_db_backup --ad-hoc` (schedule untouched) and `--label TEXT` (tags dump and manifest names).
+- `SNAPADMIN_LIMITS_CLOCK`: a fake clock for `snapadmin.limits` in tests.
+- `es_search()` / `snap_search()` take `fields=`, an allowlist of field names the term may match
+  (default `None`: all, as before).
+- GDPR retention for plain models: `@snap_model(data_retention_days=365,
+  data_retention_field="counted_at", data_retention_files=["scan"])`, or `data_retention_date_field`.
+  **Rows are deleted permanently**, soft-deleted ones included; try `--dry-run` first. New checks
+  `snapadmin.E030` / `W038`.
+
+### Security
+- Field read guards now hold in the admin and exported columns; hand-written masked admins can no
+  longer be probed by search or filters.
+- Export files are no longer written under `MEDIA_ROOT` by default, where a server publishing media
+  exposed them by URL. New check `snapadmin.W039`. Move or delete the files already there.
+- `limits.reserve(..., sliding=True)`: no window of the period's length grants more than the limit
+  (the default fixed window lets almost twice as many through).
+- REST `?search=` and GraphQL `search:` on `DUAL` / `ES_ONLY` models no longer match masked or
+  read-guarded fields on Elasticsearch or its database fallback (match/no-match revealed the value).
+- Generated and built-in admins no longer search, autocomplete, filter or drill down on masked fields
+  for staff without PII access.
+- `POST /api/exports/` `filters` refuse read-guarded fields and a hidden foreign key's column.
+- Inline rows' admin history lines mask and redact values like the parent's. Lines already stored
+  stay raw (the history page redacts them only for a viewer failing a field read guard).
+
+### Fixed
+- Unfold is recognised from any `AppConfig` path, and a user model importing SnapAdmin keeps the theme.
+- Fixed-window quotas longer than the cache's default timeout, and concurrency slots, no longer expire
+  early on database and file caches.
+- The admin's bulk delete on an `ES_ONLY` model deleted nothing: `filter(pk__in=...)` is supported.
+- `snapadmin_subject_request` reads `ES_ONLY` models completely (it stopped at
+  `SNAPADMIN_ES_SEARCH_LIMIT`), and a failing Elasticsearch no longer ends in a traceback.
+- `ES_ONLY` models can be exported, also in a subject export (every such job failed).
+- `GET .../export/` of an `ES_ONLY` model streams every row (it stopped at `SNAPADMIN_ES_SEARCH_LIMIT`)
+  and is a `503` in an outage, not an empty file. With `?search=` the limit still applies.
+- An `ES_ONLY` admin page opened during an outage redirects with a message instead of a server error.
+- A wrong `data_retention_*` value on a `SnapModel` is reported at start-up, not first in the purge.
+- `ES_ONLY` ids no longer overflow the index: `id` is mapped as `long`. An index created earlier keeps
+  `integer`: set a new `es_index_name`, run `migrate`, copy with Elasticsearch's `_reindex` API.
+- REST create and `Model.objects.create()` work on `ES_ONLY` models (they raised `AttributeError`).
+- A refused `ES_ONLY` write is a `503` over REST and an error message in the admin, never a success.
+- A backup skipped as not due although overdue logs `backup_overdue` and lists `overdue` in the summary.
+- A manual backup no longer has to shift the schedule: `--ad-hoc`.
+- Development checks work again with Celery 5.7 and django-unfold 0.113 (no runtime change).
+
 ## 0.1.0b11 — 2026-10-20
 
 The third round of production field reports, closed in full, plus fixes found by an independent review

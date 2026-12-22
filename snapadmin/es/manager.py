@@ -17,6 +17,15 @@ from snapadmin.es.storage import EsStorageMode
 class EsManager(models.Manager):
     """Manager that uses Elasticsearch for ES_ONLY models."""
 
+    def create(self, **kwargs):
+        """``Model.objects.create()``, also for ``ES_ONLY``: its queryset is not a
+        Django one and has no ``create()``, so a REST create crashed."""
+        if getattr(self.model, "es_storage_mode", None) != EsStorageMode.ES_ONLY:
+            return super().create(**kwargs)
+        obj = self.model(**kwargs)
+        obj.save(force_insert=True)
+        return obj
+
     def get_queryset(self):
         # The single point every SnapModel query — the admin, the REST/GraphQL
         # APIs, the offline cache, purge, import's duplicate-key lookup —

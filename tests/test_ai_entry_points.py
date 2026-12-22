@@ -37,6 +37,7 @@ DOCS_BASE = "https://drofji.github.io/django-snapadmin/"
 MAPPED_MODULES = [
     "snapadmin.models",
     "snapadmin.es",
+    "snapadmin.retention",
     "snapadmin.jobs",
     "snapadmin.admin_gen",
     "snapadmin.fields",

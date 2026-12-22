@@ -6,7 +6,7 @@ deployments with no worker:
 
     python manage.py snapadmin_purge_expired_data [--dry-run]
 
-Purges, in order: every registered SnapModel's ``data_retention_days`` /
+Purges, in order: every registered model's ``data_retention_days`` /
 ``data_retention_date_field`` (and any ``data_retention_files`` storage
 objects), the ``SnapadminAuditLog`` table
 against ``SNAPADMIN_AUDIT_RETENTION_DAYS``, and — when
@@ -58,8 +58,8 @@ class Command(BaseCommand):
         total = 0
 
         for model in apps.get_models():
-            # ``purge_expired`` is SnapModel's own — a plain model registered with
-            # @snap_model gets no retention purge, so it is skipped here.
+            # A plain @snap_model model has ``purge_expired`` only when it passed
+            # retention keywords; _retention_configured() below skips inherited ones.
             if not (is_registered(model) and hasattr(model, "purge_expired")):
                 continue
 
@@ -67,9 +67,8 @@ class Command(BaseCommand):
                 continue
 
             label = f"{model._meta.app_label}.{model.__name__}"
-            rule = _retention_rule_description(model, get_model_meta)
-
             try:
+                rule = _retention_rule_description(model, get_model_meta)
                 count = model.purge_expired(now=now, dry_run=dry_run)
                 if dry_run:
                     self.stdout.write(

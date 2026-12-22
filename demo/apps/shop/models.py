@@ -26,10 +26,10 @@ import structlog
 
 class Category(snap_models.SnapModel):
     # searchable=True → adds "name" to admin search box
-    name = snap_fields.SnapCharField(max_length=100, verbose_name=_("Name"), searchable=True, show_in_form=True)
+    name = snap_fields.SnapCharField(max_length=100, verbose_name=_("Name"), searchable=True, show_in_form=True, null=True, blank=True)
     # row="basic" → groups slug + is_active into a single horizontal row in the form
-    slug = snap_fields.SnapSlugField(verbose_name=_("Slug"), show_in_form=True, row="basic")
-    is_active = snap_fields.SnapBooleanField(default=True, verbose_name=_("Active"), show_in_form=True, row="basic")
+    slug = snap_fields.SnapSlugField(verbose_name=_("Slug"), show_in_form=True, row="basic", null=True, blank=True)
+    is_active = snap_fields.SnapBooleanField(default=True, verbose_name=_("Active"), show_in_form=True, row="basic", blank=True)
 
     api_write_fields = ["name", "slug", "is_active"]
 
@@ -43,7 +43,7 @@ class Category(snap_models.SnapModel):
         verbose_name_plural = _("Categories")
 
 class Tag(snap_models.SnapModel):
-    name = snap_fields.SnapCharField(max_length=50, verbose_name=_("Tag Name"), searchable=True, show_in_form=True)
+    name = snap_fields.SnapCharField(max_length=50, verbose_name=_("Tag Name"), searchable=True, show_in_form=True, null=True, blank=True)
 
     api_write_fields = ["name"]
     subject_path = None  # nothing subject-scoped — see Category above
@@ -60,11 +60,11 @@ class Product(snap_models.SnapModel):
     category = snap_fields.SnapForeignKey(Category, on_delete=django_models.SET_NULL, null=True, blank=True, verbose_name=_("Category"), show_in_form=True, filterable=True)
     tags = snap_fields.SnapManyToManyField(Tag, blank=True, verbose_name=_("Tags"), show_in_form=True)
     # searchable=True → full-text search on this field in the admin list view
-    name = snap_fields.SnapCharField(max_length=200, verbose_name=_("Name"), searchable=True, show_in_form=True)
+    name = snap_fields.SnapCharField(max_length=200, verbose_name=_("Name"), searchable=True, show_in_form=True, null=True, blank=True)
     # filterable=True on a DecimalField → generates a numeric range filter in the sidebar
     # row="pricing" → price + available appear side-by-side in the form
-    price = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price"), show_in_form=True, filterable=True, row="pricing")
-    available = snap_fields.SnapBooleanField(default=True, verbose_name=_("Available"), show_in_form=True, filterable=True, row="pricing")
+    price = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price"), show_in_form=True, filterable=True, row="pricing", null=True, blank=True)
+    available = snap_fields.SnapBooleanField(default=True, verbose_name=_("Available"), show_in_form=True, filterable=True, row="pricing", blank=True)
 
     # The auto-generated REST FilterSet exposes null-checks and membership lists per
     # field type — no config needed. On this model:
@@ -91,7 +91,7 @@ class Product(snap_models.SnapModel):
     # sanitized on the way into the database (every write path: admin, API, bulk_create) and again
     # when the changelist renders it. Opt out per field with safe_html=True (trust it verbatim) or
     # auto_sanitize=False (store as submitted, still sanitized on render).
-    description = snap_fields.SnapTextField(verbose_name=_("Description"), wysiwyg=True, show_in_form=True)
+    description = snap_fields.SnapTextField(verbose_name=_("Description"), wysiwyg=True, show_in_form=True, null=True, blank=True)
 
     # Unfold: compress empty tab panels into collapsible sections
     compressed_fields = True
@@ -192,17 +192,17 @@ class Product(snap_models.SnapModel):
 
 class Customer(snap_models.SnapModel):
     # row="name" → first_name + last_name appear side-by-side
-    first_name = snap_fields.SnapCharField(max_length=100, verbose_name=_("First Name"), show_in_form=True, row="name")
-    last_name = snap_fields.SnapCharField(max_length=100, verbose_name=_("Last Name"), show_in_form=True, row="name")
+    first_name = snap_fields.SnapCharField(max_length=100, verbose_name=_("First Name"), show_in_form=True, row="name", null=True, blank=True)
+    last_name = snap_fields.SnapCharField(max_length=100, verbose_name=_("Last Name"), show_in_form=True, row="name", null=True, blank=True)
     origin = snap_fields.SnapCharField(
         max_length=100,
         verbose_name=_("Origin"),
         choices=[('status_a', 'Status A'), ('status_b', 'Status B'), ('status_c', 'Status C')],
         show_in_list=False,  # hide from list but still filterable via sidebar
-        filterable=True,
+        filterable=True, null=True, blank=True,
     )
-    email = snap_fields.SnapEmailField(max_length=200, verbose_name=_("Email"), show_in_form=True, row="status")
-    active = snap_fields.SnapBooleanField(default=True, verbose_name=_("Is Active"), show_in_form=True, filterable=True, row="status")
+    email = snap_fields.SnapEmailField(max_length=200, verbose_name=_("Email"), show_in_form=True, row="status", null=True, blank=True)
+    active = snap_fields.SnapBooleanField(default=True, verbose_name=_("Is Active"), show_in_form=True, filterable=True, row="status", blank=True)
 
     # Demonstrates status badges on a boolean with custom colors
     status_badge = snap_fields.SnapStatusBadgeField(
@@ -243,9 +243,9 @@ class CustomerProfile(snap_models.SnapModel):
     """
     customer = snap_fields.SnapOneToOneField(
         Customer, on_delete=django_models.CASCADE, related_name="profile",
-        verbose_name=_("Customer"), autocomplete=True, show_in_list=True, show_in_form=True,
+        verbose_name=_("Customer"), autocomplete=True, show_in_list=True, show_in_form=True, null=True, blank=True,
     )
-    newsletter = snap_fields.SnapBooleanField(default=False, verbose_name=_("Newsletter Opt-in"), show_in_form=True, filterable=True)
+    newsletter = snap_fields.SnapBooleanField(default=False, verbose_name=_("Newsletter Opt-in"), show_in_form=True, filterable=True, blank=True)
     bio = snap_fields.SnapTextField(blank=True, verbose_name=_("Bio"), show_in_form=True)
     # Field-level encryption (#CRYPT1): ciphertext in the column, an ordinary
     # string in Python. blind_index=True adds the tax_id_bi sibling column so
@@ -256,7 +256,7 @@ class CustomerProfile(snap_models.SnapModel):
     # default, and never reach Elasticsearch or the audit trail's diff.
     tax_id = snap_fields.SnapEncryptedCharField(
         max_length=32, blind_index=True, verbose_name=_("Tax ID"),
-        show_in_form=True, show_in_list=False,
+        show_in_form=True, show_in_list=False, null=True, blank=True,
     )
 
     api_write_fields = ["customer", "newsletter", "bio", "tax_id"]
@@ -268,9 +268,9 @@ class CustomerProfile(snap_models.SnapModel):
 
 class Order(snap_models.SnapModel):
     # autocomplete=True → FK rendered as searchable autocomplete widget (requires search_fields on Customer)
-    customer = snap_fields.SnapForeignKey(Customer, on_delete=django_models.PROTECT, verbose_name=_("Customer"), autocomplete=True, show_in_list=True, show_in_form=True)
-    total = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Total"), show_in_form=True, filterable=True)
-    created_at = snap_fields.SnapDateTimeField(auto_now_add=True, verbose_name=_("Created At"))
+    customer = snap_fields.SnapForeignKey(Customer, on_delete=django_models.PROTECT, verbose_name=_("Customer"), autocomplete=True, show_in_list=True, show_in_form=True, null=True, blank=True)
+    total = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Total"), show_in_form=True, filterable=True, null=True, blank=True)
+    created_at = snap_fields.SnapDateTimeField(auto_now_add=True, verbose_name=_("Created At"), null=True, blank=True)
     # Multi-tenancy dogfood (#FUT1) — an order belongs to exactly one
     # storefront/organisation, a natural tenant boundary distinct from the
     # GDPR subject concern below (Customer is the subject; Order is the
@@ -321,8 +321,8 @@ class SearchLog(snap_models.SnapModel):
     Demonstrates es_storage_mode = ES_ONLY.
     No database table — records live only in Elasticsearch.
     """
-    query = snap_fields.SnapCharField(max_length=255, verbose_name=_("Query"), searchable=True, show_in_form=True)
-    results_count = snap_fields.SnapIntegerField(verbose_name=_("Results Count"))
+    query = snap_fields.SnapCharField(max_length=255, verbose_name=_("Query"), searchable=True, show_in_form=True, null=True, blank=True)
+    results_count = snap_fields.SnapIntegerField(verbose_name=_("Results Count"), null=True, blank=True)
     # snap_field() attaches SnapAdmin metadata to a plain Django field instead
     # of a Snap*Field subclass — the interop path for a third-party field
     # package (django-money, phonenumber_field, model-utils, ...) or a model
@@ -361,9 +361,9 @@ class AuditLog(snap_models.SnapModel):
     Records older than data_retention_days are auto-deleted by the purge_expired_data
     Celery task. Run manually: python demo/manage.py snapadmin_purge_expired_data --dry-run
     """
-    action = snap_fields.SnapCharField(max_length=100, verbose_name=_("Action"), searchable=True, show_in_list=True)
-    user_email = snap_fields.SnapEmailField(verbose_name=_("User Email"), show_in_list=True)
-    created_at = snap_fields.SnapDateTimeField(auto_now_add=True, verbose_name=_("Created At"), filterable=True)
+    action = snap_fields.SnapCharField(max_length=100, verbose_name=_("Action"), searchable=True, show_in_list=True, null=True, blank=True)
+    user_email = snap_fields.SnapEmailField(verbose_name=_("User Email"), show_in_list=True, null=True, blank=True)
+    created_at = snap_fields.SnapDateTimeField(auto_now_add=True, verbose_name=_("Created At"), filterable=True, null=True, blank=True)
     # A per-row deletion date, the way an upstream supplier delivers one: some
     # records arrive with an agreed expiry, most do not. Nullable on purpose —
     # a row that declares no deadline falls back to the 90-day window below,
@@ -419,9 +419,9 @@ class ExchangeRate(snap_models.SnapModel):
     sync instead of a write per row (when ELASTICSEARCH_ENABLED).
     """
     code = snap_fields.SnapCharField(max_length=3, unique=True, required=True, verbose_name=_("Currency"), searchable=True, show_in_form=True)
-    base = snap_fields.SnapCharField(max_length=3, default="EUR", verbose_name=_("Base"), filterable=True, show_in_form=True)
-    rate = snap_fields.SnapDecimalField(max_digits=18, decimal_places=6, verbose_name=_("Rate"), filterable=True, show_in_form=True)
-    synced_at = snap_fields.SnapDateTimeField(auto_now=True, verbose_name=_("Last Synced"))
+    base = snap_fields.SnapCharField(max_length=3, default="EUR", verbose_name=_("Base"), filterable=True, show_in_form=True, null=True, blank=True)
+    rate = snap_fields.SnapDecimalField(max_digits=18, decimal_places=6, verbose_name=_("Rate"), filterable=True, show_in_form=True, null=True, blank=True)
+    synced_at = snap_fields.SnapDateTimeField(auto_now=True, verbose_name=_("Last Synced"), null=True, blank=True)
     # Watermark for stale_sync(strategy="last_seen"): the sync stamps every row it
     # still reports with run_started, then stale_sync deletes rows left below it —
     # a DB-side prune that never materialises a natural-key set in memory. Distinct
@@ -444,10 +444,10 @@ class ExchangeRate(snap_models.SnapModel):
 
 
 class OrderItem(snap_models.SnapModel):
-    order = snap_fields.SnapForeignKey(Order, on_delete=django_models.CASCADE, related_name="items", verbose_name=_("Order"))
-    product = snap_fields.SnapForeignKey(Product, on_delete=django_models.CASCADE, verbose_name=_("Product"), show_in_form=True)
-    quantity = snap_fields.SnapPositiveIntegerField(default=1, verbose_name=_("Quantity"), show_in_form=True)
-    price = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price at purchase"), show_in_form=True)
+    order = snap_fields.SnapForeignKey(Order, on_delete=django_models.CASCADE, related_name="items", verbose_name=_("Order"), null=True, blank=True)
+    product = snap_fields.SnapForeignKey(Product, on_delete=django_models.CASCADE, verbose_name=_("Product"), show_in_form=True, null=True, blank=True)
+    quantity = snap_fields.SnapPositiveIntegerField(default=1, verbose_name=_("Quantity"), show_in_form=True, null=True, blank=True)
+    price = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price at purchase"), show_in_form=True, null=True, blank=True)
 
     # @snap_property — a computed, display-only changelist column written as a
     # method instead of a SnapFunctionField assignment. No database column, no
@@ -482,12 +482,12 @@ Order.snap_inlines = [OrderItemInline]
 
 class Showcase(snap_models.SnapModel):
     # Tab: Text Content
-    char_field = snap_fields.SnapCharField(max_length=100, verbose_name=_("Char Field"), show_in_form=True, searchable=True, tab=_("Text Content"))
+    char_field = snap_fields.SnapCharField(max_length=100, verbose_name=_("Char Field"), show_in_form=True, searchable=True, tab=_("Text Content"), null=True, blank=True)
     # row="prose" groups the two long-text fields; a rich-text editor in a row still
     # gets a full-width line of its own (its toolbar needs the room) in either theme.
-    text_field = snap_fields.SnapTextField(verbose_name=_("Text Field"), show_in_form=True, tab=_("Text Content"), row="prose")
+    text_field = snap_fields.SnapTextField(verbose_name=_("Text Field"), show_in_form=True, tab=_("Text Content"), row="prose", null=True, blank=True)
     # wysiwyg=True enables the rich-text editor (same as SnapRichTextField shorthand)
-    wysiwyg_field = snap_fields.SnapTextField(verbose_name=_("WYSIWYG Field"), wysiwyg=True, show_in_form=True, tab=_("Text Content"), row="prose")
+    wysiwyg_field = snap_fields.SnapTextField(verbose_name=_("WYSIWYG Field"), wysiwyg=True, show_in_form=True, tab=_("Text Content"), row="prose", null=True, blank=True)
 
     # A database-generated column (#EXT3h): computed by the database on every write,
     # read-only on every surface — GraphQL (as its output type), REST, the admin form
@@ -501,24 +501,24 @@ class Showcase(snap_models.SnapModel):
     )
 
     # Tab: Numeric Data — filterable fields show numeric range filters in the sidebar
-    integer_field = snap_fields.SnapIntegerField(verbose_name=_("Integer Field"), show_in_form=True, filterable=True, tab=_("Numbers"))
-    positive_integer = snap_fields.SnapPositiveIntegerField(verbose_name=_("Positive Int"), show_in_form=True, tab=_("Numbers"))
-    float_field = snap_fields.SnapFloatField(verbose_name=_("Float Field"), show_in_form=True, tab=_("Numbers"))
-    decimal_field = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Decimal Field"), show_in_form=True, tab=_("Numbers"))
-    big_int = snap_fields.SnapBigIntegerField(verbose_name=_("Big Int"), show_in_form=True, tab=_("Numbers"))
+    integer_field = snap_fields.SnapIntegerField(verbose_name=_("Integer Field"), show_in_form=True, filterable=True, tab=_("Numbers"), null=True, blank=True)
+    positive_integer = snap_fields.SnapPositiveIntegerField(verbose_name=_("Positive Int"), show_in_form=True, tab=_("Numbers"), null=True, blank=True)
+    float_field = snap_fields.SnapFloatField(verbose_name=_("Float Field"), show_in_form=True, tab=_("Numbers"), null=True, blank=True)
+    decimal_field = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Decimal Field"), show_in_form=True, tab=_("Numbers"), null=True, blank=True)
+    big_int = snap_fields.SnapBigIntegerField(verbose_name=_("Big Int"), show_in_form=True, tab=_("Numbers"), null=True, blank=True)
 
     # Tab: Temporal — filterable DateFields get date range filters
-    date_field = snap_fields.SnapDateField(verbose_name=_("Date Field"), show_in_form=True, filterable=True, tab=_("Dates & Times"))
-    datetime_field = snap_fields.SnapDateTimeField(verbose_name=_("DateTime Field"), show_in_form=True, filterable=True, tab=_("Dates & Times"))
-    time_field = snap_fields.SnapTimeField(verbose_name=_("Time Field"), show_in_form=True, tab=_("Dates & Times"))
-    duration_field = snap_fields.SnapDurationField(verbose_name=_("Duration Field"), show_in_form=True, tab=_("Dates & Times"))
+    date_field = snap_fields.SnapDateField(verbose_name=_("Date Field"), show_in_form=True, filterable=True, tab=_("Dates & Times"), null=True, blank=True)
+    datetime_field = snap_fields.SnapDateTimeField(verbose_name=_("DateTime Field"), show_in_form=True, filterable=True, tab=_("Dates & Times"), null=True, blank=True)
+    time_field = snap_fields.SnapTimeField(verbose_name=_("Time Field"), show_in_form=True, tab=_("Dates & Times"), null=True, blank=True)
+    duration_field = snap_fields.SnapDurationField(verbose_name=_("Duration Field"), show_in_form=True, tab=_("Dates & Times"), null=True, blank=True)
 
     # Tab: Specialized
-    email_field = snap_fields.SnapEmailField(verbose_name=_("Email Field"), show_in_form=True, tab=_("Specialized"))
-    slug_field = snap_fields.SnapSlugField(verbose_name=_("Slug Field"), show_in_form=True, tab=_("Specialized"))
-    url_field = snap_fields.SnapURLField(verbose_name=_("URL Field"), show_in_form=True, tab=_("Specialized"))
-    uuid_field = snap_fields.SnapUUIDField(default=uuid.uuid4, verbose_name=_("UUID Field"), show_in_form=True, tab=_("Specialized"))
-    ip_field = snap_fields.SnapGenericIPAddressField(verbose_name=_("IP Address"), show_in_form=True, tab=_("Specialized"))
+    email_field = snap_fields.SnapEmailField(verbose_name=_("Email Field"), show_in_form=True, tab=_("Specialized"), null=True, blank=True)
+    slug_field = snap_fields.SnapSlugField(verbose_name=_("Slug Field"), show_in_form=True, tab=_("Specialized"), null=True, blank=True)
+    url_field = snap_fields.SnapURLField(verbose_name=_("URL Field"), show_in_form=True, tab=_("Specialized"), null=True, blank=True)
+    uuid_field = snap_fields.SnapUUIDField(default=uuid.uuid4, verbose_name=_("UUID Field"), show_in_form=True, tab=_("Specialized"), null=True, blank=True)
+    ip_field = snap_fields.SnapGenericIPAddressField(verbose_name=_("IP Address"), show_in_form=True, tab=_("Specialized"), null=True, blank=True)
 
     # Tab: Files & Misc
     image_field = snap_fields.SnapImageField(upload_to="showcase/images/", verbose_name=_("Image Field"), show_in_form=True, blank=True, null=True, tab=_("Assets"))
@@ -526,19 +526,19 @@ class Showcase(snap_models.SnapModel):
     # row's upload leave storage once the transaction commits (unless another row
     # still names the file). Snap-only flags — no migration.
     file_field = snap_fields.SnapFileField(upload_to="showcase/files/", verbose_name=_("File Field"), show_in_form=True, blank=True, null=True, tab=_("Assets"), delete_replaced=True, delete_on_delete=True)
-    boolean_field = snap_fields.SnapBooleanField(default=False, verbose_name=_("Boolean Field"), show_in_form=True, filterable=True, tab=_("Assets"))
-    json_field = snap_fields.SnapJSONField(default=dict, verbose_name=_("JSON Field"), show_in_form=True, tab=_("Assets"))
+    boolean_field = snap_fields.SnapBooleanField(default=False, verbose_name=_("Boolean Field"), show_in_form=True, filterable=True, tab=_("Assets"), blank=True)
+    json_field = snap_fields.SnapJSONField(default=dict, verbose_name=_("JSON Field"), show_in_form=True, tab=_("Assets"), null=True, blank=True)
 
     # Tab: Extended Types — new field types added in v0.1.0a2
     # SnapRichTextField is SnapTextField with wysiwyg=True pre-applied
-    rich_text_field = snap_fields.SnapRichTextField(verbose_name=_("Rich Text"), show_in_form=True, tab=_("Extended"))
+    rich_text_field = snap_fields.SnapRichTextField(verbose_name=_("Rich Text"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
     # SnapPhoneField validates E.164 and common national formats
-    phone_field = snap_fields.SnapPhoneField(verbose_name=_("Phone Number"), show_in_form=True, tab=_("Extended"))
+    phone_field = snap_fields.SnapPhoneField(verbose_name=_("Phone Number"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
     # SnapColorField validates #RRGGBB and #RGB hex strings
-    color_field = snap_fields.SnapColorField(default="#3B82F6", verbose_name=_("Color"), show_in_form=True, tab=_("Extended"))
-    small_int_field = snap_fields.SnapSmallIntegerField(verbose_name=_("Small Integer"), show_in_form=True, tab=_("Extended"))
-    pos_small_int_field = snap_fields.SnapPositiveSmallIntegerField(verbose_name=_("Pos. Small Integer"), show_in_form=True, tab=_("Extended"))
-    pos_big_int_field = snap_fields.SnapPositiveBigIntegerField(verbose_name=_("Pos. Big Integer"), show_in_form=True, tab=_("Extended"))
+    color_field = snap_fields.SnapColorField(default="#3B82F6", verbose_name=_("Color"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
+    small_int_field = snap_fields.SnapSmallIntegerField(verbose_name=_("Small Integer"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
+    pos_small_int_field = snap_fields.SnapPositiveSmallIntegerField(verbose_name=_("Pos. Small Integer"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
+    pos_big_int_field = snap_fields.SnapPositiveBigIntegerField(verbose_name=_("Pos. Big Integer"), show_in_form=True, tab=_("Extended"), null=True, blank=True)
 
     # SnapFunctionField — a computed, read-only column rendered from a callable.
     # It is NOT a database column (no migration), so it's perfect for derived or
@@ -548,6 +548,7 @@ class Showcase(snap_models.SnapModel):
     summary = snap_fields.SnapFunctionField(
         func=lambda obj: f"{obj.char_field or '—'} · int={obj.integer_field or 0}",
         verbose_name=_("Computed Summary"),
+        help_text=_("Built from the text and integer fields."),
         show_in_list=True,
         show_in_form=True,
         tab=_("Text Content"),
@@ -611,10 +612,9 @@ class Showcase(snap_models.SnapModel):
 # @snap_model decorator registers it and records its configuration without touching
 # its field layer, so opting in costs no migration of its own.
 #
-# The trade-offs are real, documented on the decorator, and visible here: a
-# decorated plain model gets no Elasticsearch mirroring, no retention purge and no
-# generated admin — which is why demo/apps/shop/admin.py registers a plain
-# ModelAdmin for it by hand rather than leaving it out of the admin entirely.
+# The trade-offs are real and documented on the decorator: a decorated plain model
+# gets no Elasticsearch mirroring, and its retention purge and generated admin are
+# opt-in keywords (data_retention_days, admin_enabled).
 @snap_models.snap_model(
     # Only the counted quantity is client-settable; everything else is written by
     # the warehouse system that owns this table.
@@ -623,10 +623,20 @@ class Showcase(snap_models.SnapModel):
     # Stock rows describe goods, not people — no data subject to reach from here.
     # This still has to be stated: silence is snapadmin.E011, not a default.
     subject_path=None,
+    # GDPR retention on a plain model: a count not renewed for ten years is
+    # deleted, permanently, by the purge task / snapadmin_purge_expired_data.
+    data_retention_days=3650,
+    data_retention_field="counted_at",
+    # A generated admin, opt-in for a plain model. reorder_cost stays guarded there
+    # through api_field_permissions below, so no hand-written ModelAdmin is needed.
+    admin_enabled=True,
 )
 class LegacyStockLevel(django_models.Model):
     sku = django_models.CharField(max_length=64, db_index=True, verbose_name=_("SKU"))
-    warehouse = django_models.CharField(max_length=64, verbose_name=_("Warehouse"))
+    # snap_field() flags reach the generated admin; the column itself is unchanged.
+    warehouse = snap_fields.snap_field(
+        django_models.CharField(max_length=64, verbose_name=_("Warehouse")), filterable=True
+    )
     on_hand = django_models.IntegerField(default=0, verbose_name=_("On Hand"))
     reorder_cost = django_models.DecimalField(
         max_digits=10, decimal_places=2, default=0, verbose_name=_("Reorder Cost"),

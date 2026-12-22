@@ -47,8 +47,8 @@ WORKDIR /app
 COPY --chown=appuser:appuser . .
 
 # Create required directories and fix permissions
-RUN mkdir -p .staticfiles .media && \
-    chown -R appuser:appuser .staticfiles .media
+RUN mkdir -p .staticfiles .media exports && \
+    chown -R appuser:appuser .staticfiles .media exports
 
 USER appuser
 

@@ -294,11 +294,48 @@ REGISTRY: tuple[SecurityFix, ...] = (
             "tests/test_background_context.py::TestTheSubjectRequestRunsEveryPhaseInTheContext",
         ),
     ),
+    # ── Unreleased ──────────────────────────────────────────────────────────
+    SecurityFix(
+        "A search routed to Elasticsearch no longer matches fields hidden from the caller",
+        ("tests/test_es_search_hidden_fields.py",),
+    ),
+    SecurityFix(
+        "Field read guards hold in the admin",
+        ("tests/test_admin_field_permissions.py",),
+    ),
+    SecurityFix(
+        "Export files leave out columns the requester may not read",
+        ("tests/test_export_field_permissions.py",),
+    ),
+    SecurityFix(
+        "The admin no longer matches masked fields",
+        ("tests/test_admin_hidden_fields.py",),
+    ),
+    SecurityFix(
+        "Background export filters refuse fields the caller may not read",
+        ("tests/test_export_hidden_filters.py",),
+    ),
+    SecurityFix(
+        "``limits.reserve()`` offers a sliding window",
+        ("tests/test_limits_sliding.py::TestSliding",),
+    ),
+    SecurityFix(
+        "Export files were written under ``MEDIA_ROOT`` by default",
+        (
+            "tests/test_export_location.py::TestDefaultLocation",
+            "tests/test_export_location.py::TestServedDirectoryCheck",
+            "tests/test_export.py::TestConfig::test_export_dir_defaults_under_base_dir_never_media_root",
+        ),
+    ),
+    SecurityFix(
+        "Inline rows' admin history stored masked values raw",
+        ("tests/test_inline_history_masking.py",),
+    ),
 )
 
 #: The registry only grows: a fix leaves it only if the code it guarded is gone,
 #: and then this number goes down in the same change, with the reason.
-REGISTRY_FLOOR = 38
+REGISTRY_FLOOR = 43
 
 
 def node_ids() -> frozenset[str]:

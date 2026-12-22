@@ -101,6 +101,9 @@ services:
     volumes:
       - static_files:/app/.staticfiles
       - media_files:/app/.media
+      # Export files: written by the worker, downloaded through the app. A private
+      # volume both share — never one a web server publishes.
+      - export_files:/app/exports
     restart: unless-stopped
     # Probes /api/health/, which checks the database and answers 503 when it is
     # unreachable. /admin/ is the wrong target: it answers 302 (redirect to login)
@@ -121,6 +124,8 @@ services:
   worker:
     <<: *app-common
     command: celery -A demo.core worker --loglevel=info --concurrency=4 -Q celery
+    volumes:
+      - export_files:/app/exports
     restart: unless-stopped
     depends_on:
       - app
@@ -214,4 +219,5 @@ volumes:
   redis_data:
   static_files:
   media_files:
+  export_files:
   es_data:

@@ -67,12 +67,12 @@ def _unconvertible_fields(model: type[Model]) -> dict[str, str]:
 def _search(model, user, term: str, limit: int | None):
     """``all_*(search: …)`` by the REST API's ``?search=`` rules (#EXT3a sweep).
 
-    Routed to Elasticsearch exactly when REST routes it there; on the database it
+    Routed to Elasticsearch exactly when REST routes it there. Either way it
     matches only the fields the caller may search in — never a masked or
     read-guarded one, whose match/no-match would reveal the hidden value — and a
     term with no such field is an error, never the whole table.
     """
-    from snapadmin.api.filters import _visible_search_fields
+    from snapadmin.api.filters import _search_es, _visible_search_fields
     from snapadmin.api.views import DynamicModelViewSet
     from snapadmin.models import EsStorageMode
 
@@ -80,7 +80,10 @@ def _search(model, user, term: str, limit: int | None):
     if mode == EsStorageMode.ES_ONLY or (
         mode == EsStorageMode.DUAL and DynamicModelViewSet._es_routing_enabled(model)
     ):
-        return model.snap_search(term, limit=limit)
+        results, searchable = _search_es(user, model, "snap_search", term, limit)
+        if not searchable:
+            raise GraphQLError("search is not available on this model.")
+        return results
     fields = list(
         _visible_search_fields(user, model, DynamicModelViewSet._db_search_fields(model) or ())
     )

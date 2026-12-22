@@ -34,6 +34,12 @@ Design notes
   would cost one cache entry per request instead of one per window, which is
   the wrong trade for a primitive meant to be cheap enough to call on every
   request.
+* **``sliding=True``** is for limits that protect something (logins, tokens,
+  codes). It counts in :data:`SLIDING_BUCKETS` sub-buckets per period and sums
+  the current one and the previous ten, so no window of the period's length ever
+  grants more than the limit; an attempt expires up to a tenth of the period
+  late, never early. Refused attempts are not counted. It costs one increment and
+  one ``get_many`` per window.
 * **Concurrency is a counted semaphore**, incremented on a successful
   :func:`reserve` and decremented when the returned :class:`Reservation` is
   released (``with reserve(...):`` releases automatically). The counter
@@ -60,15 +66,27 @@ Design notes
     limiter makes (including DRF's own throttles); the alternative — treating
     a missing counter as "limit reached" — would turn ordinary cache pressure
     into an outage.
+  * **Atomicity is the backend's.** Redis, Memcached and ``LocMemCache`` (within
+    one process) increment atomically. Django's database and file caches read and
+    then write, so concurrent requests can lose counts there. With atomic
+    increments, concurrent ``sliding=True`` calls never exceed the limit (given
+    synchronised clocks, within one sub-bucket of each other); they can refuse
+    each other at the limit.
+* **The clock** is ``SNAPADMIN_LIMITS_CLOCK`` (default ``time.time``), for tests.
+  It drives window counting only; cache expiry, hence the concurrency timeout and
+  cooldowns, follows the cache's own clock.
 """
 
 from __future__ import annotations
 
+import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Optional
 
 from django.core.cache import BaseCache, caches
+from django.utils.module_loading import import_string
 
 from snapadmin.conf import get_setting
 from snapadmin.logging_config import get_logger
@@ -79,6 +97,9 @@ logger = get_logger(__name__)
 #: expires on its own — the safety valve against a crashed holder leaking a
 #: slot forever. Overridable per call via ``reserve(..., concurrency_timeout=...)``.
 CONCURRENCY_TIMEOUT_SECONDS = 300
+
+#: Sub-buckets per period of a ``sliding=True`` window.
+SLIDING_BUCKETS = 10
 
 #: Cache-key prefix, namespacing this module's keys away from anything else a
 #: project stores in the same cache.
@@ -93,8 +114,17 @@ def _cache() -> BaseCache:
     return caches[_cache_alias()]
 
 
+def _now() -> float:
+    clock: str | Callable[[], float] | None = get_setting("SNAPADMIN_LIMITS_CLOCK", None)
+    if clock is None:
+        return time.time()
+    if isinstance(clock, str):
+        clock = import_string(clock)
+    return float(clock())
+
+
 def _window_cache_key(key: str, period_seconds: int) -> str:
-    bucket = int(time.time() // period_seconds)
+    bucket = int(_now() // period_seconds)
     return f"{_PREFIX}:window:{period_seconds}:{bucket}:{key}"
 
 
@@ -114,13 +144,16 @@ def _increment(cache: BaseCache, cache_key: str, *, timeout: float) -> int:
     (rare, and racy for one request in a tight window) path where the key does
     not exist yet — a lost race there costs at most one under-count, never a
     crash, which is the same trade-off DRF itself accepts.
+
+    The key is left with ``timeout`` to live on a backend without its own
+    ``incr()`` as well, see :func:`_keep_expiry`.
     """
     try:
-        return cache.incr(cache_key)
+        count = cache.incr(cache_key)
     except ValueError:
         cache.add(cache_key, 0, timeout)
         try:
-            return cache.incr(cache_key)
+            count = cache.incr(cache_key)
         except ValueError:
             # Evicted between the add() and the incr() (a cache under enough
             # pressure to drop a key it just wrote) — start this caller's
@@ -128,13 +161,72 @@ def _increment(cache: BaseCache, cache_key: str, *, timeout: float) -> int:
             # documented cache-pressure trade-off.
             cache.set(cache_key, 1, timeout)
             return 1
+    _keep_expiry(cache, cache_key, timeout)
+    return count
 
 
-def _decrement(cache: BaseCache, cache_key: str) -> None:
+def _keep_expiry(cache: BaseCache, cache_key: str, timeout: float) -> None:
+    """Set ``timeout`` again where ``incr``/``decr`` replaced it.
+
+    ``BaseCache.incr()`` (database and file caches) rewrites the key with the
+    cache's *default* timeout. A backend with its own ``incr`` (Redis,
+    Memcached, ``LocMemCache``) keeps the expiry and costs nothing extra. A
+    fixed window's key names its bucket, so living longer does no harm.
+    """
+    if type(cache).incr is BaseCache.incr:
+        cache.touch(cache_key, timeout)
+
+
+def _decrement(
+    cache: BaseCache, cache_key: str, *, timeout: float = CONCURRENCY_TIMEOUT_SECONDS
+) -> None:
     try:
         cache.decr(cache_key)
     except ValueError:
-        pass  # Already expired/evicted — nothing to release.
+        return  # Already expired/evicted — nothing to release.
+    _keep_expiry(cache, cache_key, timeout)
+
+
+def _sliding_timeout(period_seconds: int) -> int:
+    return math.ceil(period_seconds + 2 * period_seconds / SLIDING_BUCKETS) + 1
+
+
+def _sliding_cache_key(key: str, period_seconds: int, bucket: int) -> str:
+    return f"{_PREFIX}:sliding:{period_seconds}:{bucket}:{key}"
+
+
+def _count_sliding(
+    cache: BaseCache, key: str, period_seconds: int, limit: int
+) -> tuple[str, Optional[float]]:
+    """Count one attempt; return its cache key and, if over ``limit``, the wait.
+
+    Increments before reading, so two concurrent callers cannot both miss each
+    other. The next bucket is read too, for a caller that crossed the boundary
+    a moment earlier.
+    """
+    now = _now()
+    width = period_seconds / SLIDING_BUCKETS
+    current = int(now * SLIDING_BUCKETS // period_seconds)
+    own_key = _sliding_cache_key(key, period_seconds, current)
+    own = _increment(cache, own_key, timeout=_sliding_timeout(period_seconds))
+
+    keys = {
+        _sliding_cache_key(key, period_seconds, bucket): bucket
+        for bucket in range(current - SLIDING_BUCKETS, current + 2)
+    }
+    counts = {keys[k]: int(v) for k, v in cache.get_many(list(keys)).items()}
+    counts[current] = own
+    total = sum(counts.values())
+    if total <= limit:
+        return own_key, None
+
+    remaining = total - 1  # without this attempt
+    counts[current] -= 1
+    for bucket in sorted(counts):
+        remaining -= counts[bucket]
+        if remaining < limit:
+            return own_key, (bucket + SLIDING_BUCKETS + 1) * width - now
+    return own_key, float(period_seconds)  # a limit below 1 never clears
 
 
 @dataclass
@@ -158,6 +250,9 @@ class Reservation:
     _cache: Optional[BaseCache] = field(default=None, repr=False, compare=False)
     _concurrency_key: Optional[str] = field(default=None, repr=False, compare=False)
     _released: bool = field(default=False, repr=False, compare=False)
+    _concurrency_timeout: float = field(
+        default=CONCURRENCY_TIMEOUT_SECONDS, repr=False, compare=False
+    )
 
     def __enter__(self) -> "Reservation":
         return self
@@ -173,7 +268,7 @@ class Reservation:
         """
         if self._released or self._cache is None or self._concurrency_key is None:
             return
-        _decrement(self._cache, self._concurrency_key)
+        _decrement(self._cache, self._concurrency_key, timeout=self._concurrency_timeout)
         self._released = True
 
 
@@ -202,6 +297,7 @@ def reserve(
     *,
     cache_alias: Optional[str] = None,
     concurrency_timeout: float = CONCURRENCY_TIMEOUT_SECONDS,
+    sliding: bool = False,
 ) -> Reservation:
     """Ask for one operation's worth of quota under ``key``.
 
@@ -218,29 +314,53 @@ def reserve(
     its limit stops the rest from being incremented too (a caller who is
     already rate-limited on the per-second window should not also burn a
     count against their per-day budget for the same rejected call).
+
+    ``sliding=True`` counts in a sliding window instead of fixed buckets (see the
+    module notes): use it for security limits. It checks every window, returns
+    the longest wait, and counts only granted reservations.
     """
     cache = caches[cache_alias] if cache_alias else _cache()
 
     if in_cooldown(key, cache_alias=cache_alias):
         return Reservation(allowed=False, reason="cooldown", retry_after=None)
 
+    counted: list[tuple[str, int]] = []  # sliding keys to roll back, with their timeout
+    waits: list[float] = []
     for period_seconds, limit in (windows or {}).items():
+        if sliding:
+            own_key, wait = _count_sliding(cache, key, period_seconds, limit)
+            counted.append((own_key, _sliding_timeout(period_seconds)))
+            if wait is not None:
+                waits.append(wait)
+            continue
         cache_key = _window_cache_key(key, period_seconds)
         count = _increment(cache, cache_key, timeout=period_seconds)
         if count > limit:
-            elapsed = time.time() % period_seconds
+            elapsed = _now() % period_seconds
             return Reservation(
                 allowed=False,
                 reason="rate_limited",
                 retry_after=period_seconds - elapsed,
             )
 
+    if waits:
+        for own_key, timeout in counted:
+            _decrement(cache, own_key, timeout=timeout)
+        return Reservation(allowed=False, reason="rate_limited", retry_after=max(waits))
+
     if concurrency:
         concurrency_key = _concurrency_cache_key(key)
         count = _increment(cache, concurrency_key, timeout=concurrency_timeout)
         if count > concurrency:
-            _decrement(cache, concurrency_key)
+            _decrement(cache, concurrency_key, timeout=concurrency_timeout)
+            for own_key, timeout in counted:
+                _decrement(cache, own_key, timeout=timeout)
             return Reservation(allowed=False, reason="concurrency", retry_after=None)
-        return Reservation(allowed=True, _cache=cache, _concurrency_key=concurrency_key)
+        return Reservation(
+            allowed=True,
+            _cache=cache,
+            _concurrency_key=concurrency_key,
+            _concurrency_timeout=concurrency_timeout,
+        )
 
     return Reservation(allowed=True)

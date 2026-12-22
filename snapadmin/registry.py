@@ -72,6 +72,18 @@ def is_registered(model: type) -> bool:
     return model in _REGISTRY
 
 
+def is_snap_model(model: type) -> bool:
+    """Whether ``model`` is a :class:`~snapadmin.models.SnapModel` subclass.
+
+    For the features only the base class carries. Not a registration test (that
+    is :func:`is_registered`), and deliberately not a ``hasattr`` probe: a plain
+    model may have an attribute of any name.
+    """
+    from snapadmin.models import SnapModel  # lazy: snapadmin.models imports this module
+
+    return isinstance(model, type) and issubclass(model, SnapModel)
+
+
 def meta_for(model: type) -> dict[str, Any]:
     """The metadata registered for ``model``; an empty dict when it has none.
 

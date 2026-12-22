@@ -686,13 +686,18 @@ class TestBackupScheduleCadence:
         without finding two occurrences and must degrade to "cannot
         determine" rather than crash or claim a bogus period."""
         crontab = pytest.importorskip("celery.schedules").crontab
+        # Celery 5.7 rejects an impossible date in the constructor; older supported
+        # releases accept it, so set the field sets on a valid instance.
+        never = crontab()
+        never.day_of_month = {31}
+        never.month_of_year = {2}
         settings = {
             "SNAPADMIN_BACKUP_ENABLED": True,
             "SNAPADMIN_BACKUP_LOCAL_EVERY_HOURS": 24,
             "CELERY_BEAT_SCHEDULE": {
                 "run-db-backups": {
                     "task": "snapadmin.run_db_backups",
-                    "schedule": crontab(day_of_month=31, month_of_year=2),
+                    "schedule": never,
                 },
             },
         }

@@ -8,11 +8,28 @@ methods return, so callers written against a real Django QuerySet keep working.
 from __future__ import annotations
 
 from asgiref.sync import sync_to_async
+from django.conf import settings
 
+from snapadmin.es.errors import SnapEsUnavailable, is_not_found
 from snapadmin.es.storage import EsStorageMode
 from snapadmin.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+_PK_LOOKUPS = {"pk": False, "pk__exact": False, "id": False, "id__exact": False}
+_PK_LOOKUPS.update({"pk__in": True, "id__in": True})
+
+
+def _matches(obj, key, value) -> bool:
+    """One ``filter()`` condition: ``field=value``, or ``pk``/``id`` exact and ``__in``.
+
+    Primary keys compare as text: the admin posts them as strings.
+    """
+    if key not in _PK_LOOKUPS:
+        return getattr(obj, key, None) == value
+    if _PK_LOOKUPS[key]:
+        return str(obj.pk) in {str(item) for item in value}
+    return str(obj.pk) == str(value)
 
 
 class EsQuerySet:
@@ -23,12 +40,12 @@ class EsQuerySet:
 
         self.model = model
         self._hits = hits if hits is not None else []
-        # Every field=value filter chained onto this queryset so far — kept
+        # Every (lookup, value) filter chained onto this queryset so far — kept
         # even though filter() already narrowed _hits, because get() below
         # bypasses _hits entirely (it fetches straight from ES by pk) and
-        # must re-check this dict to avoid returning a hit outside the
+        # must re-check them to avoid returning a hit outside the
         # already-applied filter (see get()'s docstring).
-        self._filters = dict(filters) if filters else {}
+        self._filters = list(filters or [])
         self.query = Query(model)  # Mock query for DRF
         self._result_cache = self._hits
         self._prefetch_related_lookups = []
@@ -63,16 +80,16 @@ class EsQuerySet:
         An ``ES_ONLY`` model has no other copy: a document ES could not delete
         raises :class:`~snapadmin.es.errors.SnapEsUnavailable` rather than being
         counted as deleted (a GDPR erasure must not report success it did not
-        achieve). ``404`` — already gone — is success.
+        achieve). A document that is already gone is success.
         """
         if self.model.es_storage_mode != EsStorageMode.ES_ONLY:
             return self.model.objects.filter(pk__in=[hit.pk for hit in self._hits]).delete()
-        from snapadmin.es.errors import SnapEsUnavailable
-
         try:
             es = self.model.get_es_client()
             for hit in self._hits:
-                es.delete(index=self.model.get_es_index_name(), id=hit.pk, ignore=[404])
+                response = es.delete(index=self.model.get_es_index_name(), id=hit.pk, ignore=[404])
+                if "error" in response:  # a missing index, not a missing document
+                    raise SnapEsUnavailable(str(response["error"]))
         except Exception as exc:
             logger.warning(
                 "es_queryset_delete_failed",
@@ -90,17 +107,11 @@ class EsQuerySet:
         if not kwargs:
             return self
 
-        new_hits = []
-        for hit in self._hits:
-            match = True
-            for key, val in kwargs.items():
-                # Handle simple filter: field=value
-                if getattr(hit, key, None) != val:
-                    match = False
-                    break
-            if match:
-                new_hits.append(hit)
-        return self._clone(new_hits, filters={**self._filters, **kwargs})
+        conditions = [
+            (key, list(value) if _PK_LOOKUPS.get(key) else value) for key, value in kwargs.items()
+        ]
+        new_hits = [hit for hit in self._hits if all(_matches(hit, k, v) for k, v in conditions)]
+        return self._clone(new_hits, filters=self._filters + conditions)
 
     def exclude(self, *args, **kwargs):
         return self
@@ -151,18 +162,20 @@ class EsQuerySet:
                 obj = self.model(**{k: v for k, v in data.items() if k != "id"})
                 obj.pk = data.get("id")
             except Exception as exc:
-                # A connection failure surfaces as DoesNotExist to the caller —
-                # log the real cause so outages aren't mistaken for missing rows.
+                if is_not_found(exc) or not getattr(settings, "ELASTICSEARCH_ENABLED", False):
+                    raise self.model.DoesNotExist from exc
+                # An outage is not "not found": the row may well exist.
                 logger.warning(
                     "es_get_failed",
                     model=self.model.__name__,
                     pk=pk,
                     error=str(exc),
                 )
-                raise self.model.DoesNotExist from exc
-            for key, val in self._filters.items():
-                if getattr(obj, key, None) != val:
-                    raise self.model.DoesNotExist
+                raise SnapEsUnavailable(
+                    f"{self.model.__name__}: the document could not be read from Elasticsearch."
+                ) from exc
+            if not all(_matches(obj, key, value) for key, value in self._filters):
+                raise self.model.DoesNotExist
             return obj
         raise self.model.DoesNotExist
 

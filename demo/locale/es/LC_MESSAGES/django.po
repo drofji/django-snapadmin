@@ -279,6 +279,10 @@ msgstr "Entero pequeño pos."
 msgid "Pos. Big Integer"
 msgstr "Entero grande pos."
 
+#: apps/shop/models.py
+msgid "Built from the text and integer fields."
+msgstr "Se genera a partir de los campos de texto y entero."
+
 msgid "Computed Summary"
 msgstr "Resumen calculado"
 

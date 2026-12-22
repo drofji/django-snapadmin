@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import override_settings
 
+from snapadmin.es import SnapEsUnavailable
 from demo.apps.shop.models import Product, SearchLog
 
 
@@ -198,9 +199,10 @@ class TestEsCountFallback:
     def test_es_only_returns_zero_when_es_disabled(self):
         assert SearchLog.es_count(results_count=0) == 0
 
-    def test_es_only_returns_zero_on_es_error(self):
+    def test_es_only_raises_on_es_error(self):
         es = MagicMock()
         es.count.side_effect = RuntimeError("es down")
         with override_settings(ELASTICSEARCH_ENABLED=True), \
                 patch.object(SearchLog, "get_es_client", return_value=es):
-            assert SearchLog.es_count(results_count=0) == 0
+            with pytest.raises(SnapEsUnavailable):
+                SearchLog.es_count(results_count=0)

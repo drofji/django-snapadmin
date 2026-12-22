@@ -6,6 +6,7 @@ SnapAdmin REST API views.
 
 import json
 from dataclasses import dataclass
+from itertools import chain, islice
 
 from django.apps import apps
 from django.conf import settings
@@ -28,6 +29,7 @@ from snapadmin.api.authentication import SnapAPIAuthMixin, token_has_permission
 from snapadmin.conf import _resolve_throttle_rate, get_setting
 from snapadmin.db import route_read
 from snapadmin.api.filters import (
+    _search_es,
     _visible_search_fields,
     _hidden_filter_fields,
     _strict_query_params,
@@ -847,6 +849,7 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         # header so API consumers can verify the routing decision.
         self._query_backend = "database"
         searched_on_the_database = False
+        searchable = True
         # When es_search already applied the search, DRF's SearchFilter must be
         # skipped — a second DB icontains pass would wrongly narrow the fuzzy,
         # relevance-ranked ES result.
@@ -855,7 +858,9 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         if storage_mode == EsStorageMode.ES_ONLY:
             # No DB table exists — ES is the only source. The search term (if
             # any) goes straight into the ES query instead of being ignored.
-            qs = model_class.es_search(search_query or None, limit=es_limit)
+            qs, searchable = _search_es(
+                self.request.user, model_class, "es_search", search_query or None, es_limit
+            )
             self._query_backend = getattr(qs, "_snap_search_backend", "elasticsearch")
         elif (
             storage_mode == EsStorageMode.DUAL
@@ -867,7 +872,9 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
             # relevance, so filters and pagination still apply on top. The
             # marker set by es_search reports the backend that actually
             # answered — "database" when ES failed and the DB fallback ran.
-            qs = model_class.es_search(search_query, limit=es_limit)
+            qs, searchable = _search_es(
+                self.request.user, model_class, "es_search", search_query, es_limit
+            )
             self._query_backend = getattr(qs, "_snap_search_backend", "elasticsearch")
         else:
             # Plain listings (and DUAL models with routing off) stay on the
@@ -902,12 +909,10 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         # no-op and return every row (#EXT3a). The one message covers both a
         # model that declares no searchable field and one whose searchable
         # fields are all masked for this caller, so it says nothing about which.
-        if (
-            searched_on_the_database
-            and search_query
-            and not self.search_fields
-            and _strict_query_params()
-        ):
+        # An Elasticsearch-routed search has already returned no rows for it.
+        if searched_on_the_database:
+            searchable = bool(self.search_fields)
+        if search_query and not searchable and _strict_query_params():
             raise ValidationError(
                 {
                     api_settings.SEARCH_PARAM: [
@@ -1075,9 +1080,20 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         ceiling *before* streaming starts; exceeding it responds ``413``
         instead of opening an unfinishable stream, pointing the caller at the
         async export endpoint (``POST /api/exports/``) instead.
+
+        An ``ES_ONLY`` model without ``?search=`` is scanned completely, and an
+        outage before the first row is a ``503``. With ``?search=`` it stays a
+        ranked search, capped at ``SNAPADMIN_ES_SEARCH_LIMIT``.
         """
         model_class = self._get_model_class()
-        queryset = self.filter_queryset(self.get_queryset())
+        unfiltered = self.get_queryset()
+        queryset = self.filter_queryset(unfiltered)
+        scan_index = (
+            get_model_meta(model_class, "es_storage_mode", None) == EsStorageMode.ES_ONLY
+            and not self._get_search_query()
+            # A project's own filter backend narrowed the rows: keep its answer.
+            and queryset is unfiltered
+        )
         try:
             limit = self._parse_export_limit(request)
         except ValueError as exc:
@@ -1088,7 +1104,7 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         else:
             max_rows = int(get_setting("SNAPADMIN_EXPORT_MAX_ROWS", 0) or 0)
             if max_rows > 0:
-                match_count = queryset.count()
+                match_count = model_class.es_count() if scan_index else queryset.count()
                 if match_count > max_rows:
                     logger.warning(
                         "export_row_ceiling_exceeded",
@@ -1116,12 +1132,21 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
 
         chunk_size = max(1, int(get_setting("SNAPADMIN_EXPORT_CHUNK_SIZE", 1000)))
 
+        scanned = None
+        if scan_index:
+            # The manager's rows stop at SNAPADMIN_ES_SEARCH_LIMIT and are empty in
+            # an outage. The first row is read here, while a 503 is still possible.
+            rows = iter(model_class.es_scan(limit=limit))
+            scanned = chain(list(islice(rows, 1)), rows)
+
         def stream():
             # A capped queryset is already sliced (can't call iterator() on it);
             # an uncapped one streams in chunks to keep memory flat. chunk_size
             # is mandatory once the queryset carries prefetch_related (m2m/reverse
             # relations), so it is always passed on the DB path.
-            if limit is None and hasattr(queryset, "iterator"):
+            if scanned is not None:
+                source = scanned
+            elif limit is None and hasattr(queryset, "iterator"):
                 source = queryset.iterator(chunk_size=chunk_size)
             else:
                 source = iter(queryset)

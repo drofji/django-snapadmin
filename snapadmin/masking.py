@@ -64,7 +64,7 @@ from __future__ import annotations
 import inspect
 import re
 from decimal import Decimal
-from typing import TYPE_CHECKING, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 from snapadmin.conf import get_setting
 from snapadmin.logging_config import get_logger
@@ -385,6 +385,116 @@ def user_can_access_field(
     if user.is_superuser:
         return True
     return bool(user.has_perm(str(permission)))
+
+
+def _field_rules(model_class) -> dict:
+    """The model's ``api_field_permissions`` mapping, empty when it declares none."""
+    from snapadmin.registry import get_model_meta
+
+    return get_model_meta(model_class, "api_field_permissions", {}) or {}
+
+
+def _unreadable_fields(user: UserLike, model_class) -> set[str]:
+    """Names whose ``api_field_permissions`` read guard ``user`` fails."""
+    return {
+        name
+        for name in _field_rules(model_class)
+        if not user_can_access_field(user, model_class, name)
+    }
+
+
+def _unreadable_path(user: UserLike, model_class, path: str) -> bool:
+    """Whether ``path`` (a column or lookup, possibly across relations) reaches a
+    field ``user`` may not read. A name that is no model field is not guarded."""
+    from django.core.exceptions import FieldDoesNotExist
+
+    current = model_class
+    for part in path.lstrip("-^=@$").split("__"):
+        if part == "pk":
+            part = current._meta.pk.name
+        try:
+            field = current._meta.get_field(part)
+        except FieldDoesNotExist:
+            return part in _unreadable_fields(user, current)
+        # ``customer_id`` and ``customer`` are one column under two names.
+        if {part, field.name} & _unreadable_fields(user, current):
+            return True
+        if not field.is_relation or field.related_model is None:
+            return False
+        current = field.related_model
+    return False
+
+
+def _hidden_fields(user: UserLike, model_class, *, admin: bool = False) -> set[str]:
+    """Names a caller may neither filter, order nor search by on ``model_class``.
+
+    Two independent reasons feed the set: PII masking (unless the caller holds
+    ``view_raw_pii``) and an ``api_field_permissions`` read guard the caller fails.
+    A hidden foreign key is hidden under its column name too (``customer`` and
+    ``customer_id``), because the generated filters expose a foreign key by its
+    column — matching on the field name alone left ``?customer_id=`` as an oracle.
+
+    ``admin=True`` answers for the Django admin, where a masking rule's own
+    ``permission`` unlocks its field, as it does in the changelist column.
+    """
+    from django.core.exceptions import FieldDoesNotExist
+
+    app_label, model_name = model_class._meta.app_label, model_class._meta.model_name or ""
+    hidden: set[str] = set()
+    if not user_can_view_pii(user):
+        hidden = set(get_masked_fields(app_label, model_name))
+    if admin:
+        hidden = {
+            name
+            for name in hidden
+            if not user_can_view_pii(user, name, app_label=app_label, model_name=model_name)
+        }
+    hidden |= _unreadable_fields(user, model_class)
+    for name in list(hidden):
+        try:
+            field = model_class._meta.get_field(name)
+        except FieldDoesNotExist:
+            continue
+        attname = getattr(field, "attname", None)
+        if attname:
+            hidden.add(attname)
+    return hidden
+
+
+def _search_path_hidden(user: UserLike, model_class, path: str, *, admin: bool = False) -> bool:
+    """Whether ``path`` — a search field or query lookup — reaches a hidden field.
+
+    It may carry a search prefix (``^name``, ``=code``, ``@body``, ``$re``), follow
+    relations (``customer__email``) and end in a lookup (``email__startswith``):
+    a related model's hidden field is as hidden as one of the model's own.
+    """
+    from django.core.exceptions import FieldDoesNotExist
+
+    current = model_class
+    for part in path.lstrip("^=@$").split("__"):
+        if part == "pk":
+            part = current._meta.pk.name
+        if part in _hidden_fields(user, current, admin=admin):
+            return True
+        try:
+            field = current._meta.get_field(part)
+        except FieldDoesNotExist:
+            return False  # a lookup name, not a field
+        if not field.is_relation or field.related_model is None:
+            return False
+        current = field.related_model
+    return False
+
+
+def _visible_search_fields(
+    user: UserLike, model_class, search_fields, *, admin: bool = False
+) -> tuple[str, ...]:
+    """The search fields ``user`` may match a term against on ``model_class``."""
+    return tuple(
+        name
+        for name in search_fields
+        if not _search_path_hidden(user, model_class, name, admin=admin)
+    )
 
 
 def _has_nested_quantifier(pattern: str) -> bool:
@@ -717,3 +827,283 @@ def hidden_object_repr_models(user: UserLike = None) -> list[tuple[str, str]]:
     return sorted(
         pair for pair in _models_with_masked_fields() if object_repr_hidden(*pair, user=user)
     )
+
+
+class _HiddenFieldsAdminMixin:
+    """Keeps a ``ModelAdmin`` from showing or matching what the viewer may not read.
+
+    A match or no-match reveals a value as surely as printing it, so a masked field
+    is dropped from the search (changelist and autocomplete), the list filters, the
+    ``?field=value`` lookups and the date drill-down, and from the change form.
+
+    A field whose ``api_field_permissions`` read guard the viewer fails is dropped
+    from all of those and from the list columns, ordering and history too. One they
+    may read but not write is shown read-only.
+
+    Part of :class:`~snapadmin.models.PIIMaskingAdminMixin`; used on its own by
+    SnapAdmin's built-in admins and inlines.
+    """
+
+    # Supplied by the ModelAdmin this is mixed into.
+    model: Any
+    admin_site: Any
+
+    def _snap_hidden(self, request, path: str) -> bool:
+        return _search_path_hidden(getattr(request, "user", None), self.model, path, admin=True)
+
+    def _snap_blocked(self, request) -> tuple[set[str], set[str]]:
+        """``(hidden, locked)`` form fields: not to be shown, not to be written."""
+        rules = _field_rules(self.model)
+        opts = self.model._meta
+        masked = set(get_masked_fields(opts.app_label, str(opts.model_name)))
+        if getattr(request, "_snap_unguarded", False) or not (rules or masked):
+            return set(), set()
+        user = getattr(request, "user", None)
+        hidden = _unreadable_fields(user, self.model)
+        if masked and not user_can_view_pii(user):
+            hidden |= masked
+        locked = {
+            name for name in rules if not user_can_access_field(user, self.model, name, write=True)
+        }
+        return hidden, locked - hidden
+
+    def _snap_column_hidden(self, request, entry) -> bool:
+        """Whether a column (field name, method name or callable) shows or sorts
+        by a field the viewer may not read."""
+        if isinstance(entry, str):
+            names = [entry]
+            attr = getattr(self, entry, None) or getattr(self.model, entry, None)
+        else:
+            names, attr = [], entry
+        for marker in ("snap_field", "admin_order_field"):
+            value = getattr(attr, marker, None)
+            if isinstance(value, str):
+                names.append(value)
+        user = getattr(request, "user", None)
+        return any(_unreadable_path(user, self.model, name) for name in names)
+
+    def _snap_prune(self, request, form) -> None:
+        """Take hidden and locked fields off a form class, so none of them is
+        rendered or bound and the stored value stays as it is."""
+        hidden, locked = self._snap_blocked(request)
+        if hidden or locked:
+            form.base_fields = {
+                name: field
+                for name, field in form.base_fields.items()
+                if name not in hidden | locked
+            }
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change, **kwargs)
+        self._snap_prune(request, form)
+        return form
+
+    def get_formset(self, request, obj=None, **kwargs):  # inlines
+        formset = super().get_formset(request, obj, **kwargs)
+        self._snap_prune(request, formset.form)
+        return formset
+
+    def get_changelist_formset(self, request, **kwargs):  # list_editable
+        formset = super().get_changelist_formset(request, **kwargs)
+        self._snap_prune(request, formset.form)
+        return formset
+
+    def _snap_guard_readonly(self, request, fields):
+        """``fields`` without the hidden ones, plus the ones the viewer may not write."""
+        hidden, locked = self._snap_blocked(request)
+        if not (hidden or locked):
+            return fields
+        kept = [
+            entry
+            for entry in fields
+            if entry not in hidden and not self._snap_column_hidden(request, entry)
+        ]
+        editable = {
+            field.name
+            for field in (*self.model._meta.fields, *self.model._meta.many_to_many)
+            if field.editable and field.name not in (self.exclude or ())
+        }
+        return [*kept, *sorted((locked & editable) - set(kept))]
+
+    def get_readonly_fields(self, request, obj=None):
+        return self._snap_guard_readonly(request, super().get_readonly_fields(request, obj))
+
+    def get_fieldsets(self, request, obj=None):
+        from snapadmin.admin_gen import _drop_masked_fields, _flat_names
+
+        fieldsets = super().get_fieldsets(request, obj)
+        hidden, locked = self._snap_blocked(request)
+        if not (hidden or locked):
+            return fieldsets
+        readonly = self.get_readonly_fields(request, obj)
+        dropped = {
+            name
+            for _title, options in fieldsets
+            for name in _flat_names(options.get("fields", []))
+            if name in hidden
+            or (name in locked and name not in readonly)
+            or self._snap_column_hidden(request, name)
+        }
+        return _drop_masked_fields(fieldsets, dropped, drop_emptied=True)
+
+    def get_prepopulated_fields(self, request, obj=None):
+        declared = super().get_prepopulated_fields(request, obj)
+        hidden, locked = self._snap_blocked(request)
+        blocked = hidden | locked
+        if not blocked:
+            return declared
+        return {
+            name: sources
+            for name, sources in declared.items()
+            if name not in blocked and not blocked.intersection(sources)
+        }
+
+    def _snap_unfillable(self, request) -> list[str]:
+        """Labels of required fields with no default that this admin's add form
+        would ask for, but the viewer may not fill in."""
+        from django.db.models import NOT_PROVIDED
+
+        from snapadmin.admin_gen import _flat_names
+
+        if getattr(request, "_snap_unguarded", False):
+            return []  # asked again while building the unguarded form below
+        hidden = _unreadable_fields(getattr(request, "user", None), self.model)
+        locked = {
+            name
+            for name in _field_rules(self.model)
+            if not user_can_access_field(
+                getattr(request, "user", None), self.model, name, write=True
+            )
+        }
+        required = [
+            field
+            for field in (*self.model._meta.fields, *self.model._meta.many_to_many)
+            if field.name in hidden | locked
+            and field.editable
+            and not field.blank
+            and not field.has_default()
+            and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED
+        ]
+        if not required:
+            return []
+        # The form as it would be without the guards.
+        request._snap_unguarded = True
+        try:
+            shown = {
+                name
+                for _title, options in self.get_fieldsets(request, None)
+                for name in _flat_names(options.get("fields", []))
+            } - set(self.get_readonly_fields(request, None))
+        finally:
+            request._snap_unguarded = False
+        return [str(field.verbose_name) for field in required if field.name in shown]
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        if object_id is None or "_saveasnew" in request.POST:
+            missing = self._snap_unfillable(request)
+            if missing and self.has_add_permission(request):
+                from django.contrib import messages
+                from django.http import HttpResponseRedirect
+                from django.urls import reverse
+                from django.utils.translation import gettext
+
+                self.message_user(
+                    request,
+                    gettext(
+                        "You cannot add this object: you may not fill in the required "
+                        "field(s) %(fields)s."
+                    )
+                    % {"fields": ", ".join(missing)},
+                    messages.ERROR,
+                )
+                opts = self.model._meta
+                return HttpResponseRedirect(
+                    reverse(f"{self.admin_site.name}:{opts.app_label}_{opts.model_name}_changelist")
+                )
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def history_view(self, request, object_id, extra_context=None):
+        from snapadmin.audit import REDACTED
+
+        response = super().history_view(request, object_id, extra_context)
+        context = getattr(response, "context_data", None) or {}
+        if _unreadable_fields(request.user, self.model):
+            for entry in context.get("action_list", ()):
+                # Django's own messages are JSON and name fields only; a plain-text
+                # one carries values, and which field each came from is not stored.
+                if not entry.change_message.startswith("["):
+                    entry.change_message = REDACTED
+        return response
+
+    def get_list_display(self, request):
+        declared = super().get_list_display(request)
+        kept = [entry for entry in declared if not self._snap_column_hidden(request, entry)]
+        return declared if len(kept) == len(declared) else kept
+
+    def get_sortable_by(self, request):
+        declared = super().get_sortable_by(request)
+        kept = [entry for entry in declared if not self._snap_column_hidden(request, entry)]
+        return declared if len(kept) == len(declared) else kept
+
+    def get_ordering(self, request):
+        declared = super().get_ordering(request)
+        user = getattr(request, "user", None)
+
+        def readable(entry) -> bool:
+            expression = getattr(entry, "expression", entry)
+            name = expression if isinstance(expression, str) else getattr(expression, "name", None)
+            return not (name and _unreadable_path(user, self.model, name))
+
+        # With nothing declared here the changelist falls back to Meta.ordering.
+        effective = declared or self.model._meta.ordering
+        kept = [entry for entry in effective if readable(entry)]
+        if len(kept) == len(effective):
+            return declared
+        return kept or ["-pk"]
+
+    def get_search_fields(self, request):
+        declared = super().get_search_fields(request)
+        return list(_visible_search_fields(request.user, self.model, declared, admin=True))
+
+    def get_search_results(self, request, queryset, search_term):
+        # Django returns every row when there is nothing to search; with all
+        # search fields hidden that would read as "every row matched".
+        if (
+            search_term
+            and super().get_search_fields(request)
+            and not self.get_search_fields(request)
+        ):
+            return queryset.none(), False
+        return super().get_search_results(request, queryset, search_term)
+
+    def get_list_filter(self, request):
+        entries = super().get_list_filter(request)
+        return [
+            entry
+            for entry in entries
+            # A custom SimpleListFilter class names no field to check.
+            if isinstance(entry, type)
+            or not self._snap_hidden(
+                request, entry[0] if isinstance(entry, (list, tuple)) else entry
+            )
+        ]
+
+    def lookup_allowed(self, lookup, value, request):
+        from django.contrib.admin.widgets import url_params_from_lookup_dict
+
+        # The one pair a relation's limit_choices_to declares stays usable: the
+        # raw-id popup sends it, and the developer fixed its value.
+        declared = any(
+            (lookup, value)
+            in url_params_from_lookup_dict(limit() if callable(limit) else limit).items()
+            for limit in self.model._meta.related_fkey_lookups
+        )
+        if not declared and self._snap_hidden(request, lookup):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
+    def get_changelist_instance(self, request):
+        changelist = super().get_changelist_instance(request)
+        if changelist.date_hierarchy and self._snap_hidden(request, changelist.date_hierarchy):
+            changelist.date_hierarchy = None
+        return changelist

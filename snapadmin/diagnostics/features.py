@@ -28,6 +28,7 @@ from django.apps import apps
 from django.conf import settings
 from django.db.models import Model
 
+from snapadmin.admin_gen import _admin_option
 from snapadmin.conf import (
     _THROTTLE_SETTINGS,
     _resolve_throttle_rate,
@@ -36,7 +37,8 @@ from snapadmin.conf import (
     get_setting,
 )
 from snapadmin.diagnostics.registry import register
-from snapadmin.registry import get_model_meta, is_registered
+from snapadmin.registry import get_model_meta, is_registered, is_snap_model
+from snapadmin.retention import retention_setting
 
 
 def _masking_pending_apps() -> tuple[bool, str]:
@@ -365,16 +367,16 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
 
     models = _concrete_snap_models()
 
-    retention = sum(1 for m in models if (get_model_meta(m, "data_retention_days", None) or 0) > 0)
+    retention = sum(1 for m in models if (retention_setting(m, "data_retention_days") or 0) > 0)
     # A per-row deadline column (#EXT1o) is a retention rule on its own — a
     # model carrying only that one is swept, so the audit has to count it or it
     # reports "off" for a table that is actively being purged.
-    retention_dates = sum(1 for m in models if get_model_meta(m, "data_retention_date_field", None))
+    retention_dates = sum(1 for m in models if retention_setting(m, "data_retention_date_field"))
     # data_retention_files (#RET2c) and the always-on audit-log purge (#RET2a)
     # and opt-in export-job purge (#RET2b) all feed the same retention_purge
     # capability below — one entry for "is anything being auto-deleted here",
     # with the detail spelling out which of the four sweeps contribute.
-    retention_files = sum(1 for m in models if get_model_meta(m, "data_retention_files", None))
+    retention_files = sum(1 for m in models if retention_setting(m, "data_retention_files"))
     audit_retention_on = SnapadminAuditLog.data_retention_days() > 0
     export_retention_days = get_setting("SNAPADMIN_EXPORT_RETENTION_DAYS", None)
     # A field can be declared sensitive by either setting; count the union, and
@@ -401,8 +403,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         _resolve_throttle_rate(name, drf_rates) is not None for name in _THROTTLE_SETTINGS
     )
     read_only = sum(1 for m in models if get_model_meta(m, "api_read_only", False))
-    # A SnapModel-only attribute (the generated admin reads it), hence getattr.
-    read_only_admins = sum(1 for m in models if getattr(m, "admin_read_only", False))
+    read_only_admins = sum(1 for m in models if _admin_option(m, "admin_read_only"))
     custom_background = sum(1 for m in models if _overrides_background_context(m))
     # api_full_clean (#EXT1k) — "on" means at least one registered model runs its
     # own clean() on the API write path. Worth surfacing because the alternative
@@ -412,11 +413,11 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
     write_allowlist = sum(
         1 for m in models if get_model_meta(m, "api_write_fields", None) is not None
     )
-    # Registered plain models (@snap_model) carry none of SnapModel's machinery:
-    # ``register_admin`` is the marker for it. Worth surfacing, because these are
-    # the models the ES reindex and the retention purge deliberately skip. The
+    # Registered plain models (@snap_model) carry none of SnapModel's machinery.
+    # Worth surfacing, because these are the models the ES reindex deliberately
+    # skips (and the retention purge, unless its keywords were passed). The
     # ``inventory`` section breaks this down per model (door + exact gap list, #PAR1e).
-    decorated = sum(1 for m in models if not hasattr(m, "register_admin"))
+    decorated = sum(1 for m in models if not is_snap_model(m))
     offline_models = sum(1 for m in models if get_model_meta(m, "offline_mode", False))
     # "on" means the layer actually loads somewhere: the setting is enabled AND
     # at least one model has offline_mode=True (SnapModel.get_admin_media()'s
@@ -443,6 +444,10 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         for f in m._meta.concrete_fields
         if getattr(f, "delete_replaced", False) or getattr(f, "delete_on_delete", False)
     )
+
+    # Typed up front: the two branches' tuples would otherwise join to a
+    # variadic tuple inside the list.
+    api_tokens: tuple[bool | None, str] = _api_tokens() if live else (None, "needs the database")
 
     return [
         (
@@ -483,7 +488,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         ),
         ("field_encryption", *(_encryption() if live else _encryption_configured())),
         ("sharding", *_sharding()),
-        ("api_tokens", *(_api_tokens() if live else (None, "needs the database"))),
+        ("api_tokens", *api_tokens),
         ("elasticsearch", es_enabled, _count(es_models, "indexed model") if es_enabled else ""),
         ("background_tasks", bool(getattr(settings, "CELERY_BROKER_URL", None)), ""),
         ("health_alerts", bool(recipients), _count(len(recipients), "recipient")),

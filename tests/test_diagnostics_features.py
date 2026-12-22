@@ -479,9 +479,12 @@ class TestModelBasedCapabilities:
         """demo.AuditLog and demo.Showcase both carry a permanent
         data_retention_days (#RET2a dogfood / #RET2c dogfood), and AuditLog
         also carries a data_retention_date_field (#EXT1o dogfood) — clear all
-        three so a test can exercise the "nothing model-level configured"
-        branch."""
-        from demo.apps.shop.models import AuditLog, Showcase
+        three, and demo.LegacyStockLevel's decorator window, so a test can
+        exercise the "nothing model-level configured" branch."""
+        from demo.apps.shop.models import AuditLog, LegacyStockLevel, Showcase
+        from snapadmin import registry
+
+        monkeypatch.setitem(registry._REGISTRY[LegacyStockLevel], "data_retention_days", None)
         monkeypatch.setattr(AuditLog, "data_retention_days", None, raising=False)
         monkeypatch.setattr(AuditLog, "data_retention_date_field", None, raising=False)
         monkeypatch.setattr(Showcase, "data_retention_days", None, raising=False)

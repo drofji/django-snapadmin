@@ -396,6 +396,9 @@ SNAPADMIN_THROTTLE_USER = _throttle_rate('SNAPADMIN_THROTTLE_USER', '600/min')
 # quotas across more than one worker process. 'default' (LocMemCache here) is fine for
 # this single-process demo.
 SNAPADMIN_LIMITS_CACHE_ALIAS = os.getenv('SNAPADMIN_LIMITS_CACHE_ALIAS', 'default')
+# Fake clock for snapadmin.limits windows in tests: a dotted path to a callable
+# returning epoch seconds. None means time.time.
+SNAPADMIN_LIMITS_CLOCK = None
 # Row ceiling on the synchronous streaming export before it answers 413 and
 # steers the caller to the async export API (0 = unlimited).
 SNAPADMIN_EXPORT_MAX_ROWS = int(os.getenv('SNAPADMIN_EXPORT_MAX_ROWS', '0'))
@@ -591,6 +594,7 @@ SNAPADMIN_PURGE_EXTERNAL = env_bool('SNAPADMIN_PURGE_EXTERNAL', False)
 # changelist — or set the X-Snapadmin-Demo-Tenant header on an API request.
 SNAPADMIN_TENANT_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant'
 SNAPADMIN_TENANT_USER_RESOLVER = 'demo.core.tenancy.resolve_demo_tenant_for_user'
+# SNAPADMIN_TENANT_MODEL = "app_label.ModelName"  # default None: snapadmin.W040 off; the demo has no tenant model
 
 # Large-dataset performance. Replace the changelist's expensive
 # COUNT(*) with PostgreSQL's fast planner estimate on unfiltered listings of
@@ -612,6 +616,8 @@ SNAPADMIN_ESTIMATED_COUNT_THRESHOLD = int(os.getenv('SNAPADMIN_ESTIMATED_COUNT_T
 # its checkpoint and a cancelled one leaves no partial file to download.
 SNAPADMIN_EXPORT_ENABLED = env_bool('SNAPADMIN_EXPORT_ENABLED', True)
 SNAPADMIN_EXPORT_CHUNK_SIZE = int(os.getenv('SNAPADMIN_EXPORT_CHUNK_SIZE', '1000'))
+# Private on purpose, outside MEDIA_ROOT (snapadmin.W039). Web and worker must
+# see the same directory — docker-compose.yml mounts one volume into both.
 SNAPADMIN_EXPORT_DIR = os.getenv('SNAPADMIN_EXPORT_DIR', str(BASE_DIR / 'exports'))
 # Dotted path to a django.core.files.storage.Storage subclass export files are
 # published to and downloaded from. Unset (default) → local FileSystemStorage

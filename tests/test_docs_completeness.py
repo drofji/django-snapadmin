@@ -117,7 +117,7 @@ class TestCheckIdsExplained:
 #: mean something else later), so it must not reappear in ``checks.py`` — and
 #: any documentation that still names it has to say it is gone rather than
 #: describe a check that no longer runs.
-RETIRED_CHECK_IDS = {"W014": "0.1.0b8"}
+RETIRED_CHECK_IDS = {"W014": "0.1.0b8", "W026": "0.1.0b12", "W033": "0.1.0b12"}
 
 #: Every prose surface that may name a check id. ``docs/releases/`` is
 #: deliberately out of scope: a release note describes the state at its own

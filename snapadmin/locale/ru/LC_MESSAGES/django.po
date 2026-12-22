@@ -773,6 +773,14 @@ msgstr "Локально"
 msgid "No description provided."
 msgstr "Описание не указано."
 
+#: models.py
+msgid "The storage backend is unavailable. The change was not saved."
+msgstr "Хранилище недоступно. Изменение не сохранено."
+
+#: models.py
+msgid "The storage backend is unavailable."
+msgstr "Хранилище данных недоступно."
+
 #~ msgid "English"
 #~ msgstr "Английский"
 

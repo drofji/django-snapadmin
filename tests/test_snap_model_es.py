@@ -169,7 +169,7 @@ class TestIndexAndMappingMaintenance:
         client.indices.create.assert_called_once()
         kwargs = client.indices.create.call_args.kwargs
         assert kwargs["index"] == Product.get_es_index_name()
-        assert kwargs["body"]["mappings"]["properties"]["id"] == {"type": "integer"}
+        assert kwargs["body"]["mappings"]["properties"]["id"] == {"type": "long"}
         client.indices.put_mapping.assert_not_called()
 
     def test_an_existing_index_has_its_mapping_updated_instead(self):
@@ -334,19 +334,16 @@ class TestEsSearchRouting:
         assert isinstance(results, EsQuerySet)
         assert [row.query for row in results] == ["test"]
 
-    def test_an_es_only_model_has_nothing_to_fall_back_to_and_returns_empty(self):
-        from snapadmin.models import EsQuerySet
+    def test_an_es_only_model_has_nothing_to_fall_back_to_and_raises(self):
+        from snapadmin.models import SnapEsUnavailable
 
         client = MagicMock()
         client.search.side_effect = Exception("ES offline")
 
         with override_settings(ELASTICSEARCH_ENABLED=True), patch.object(
             SearchLog, "get_es_client", return_value=client
-        ):
-            results = SearchLog.es_search(query_string="test")
-
-        assert isinstance(results, EsQuerySet)
-        assert list(results) == []
+        ), pytest.raises(SnapEsUnavailable):
+            SearchLog.es_search(query_string="test")
 
     def test_an_empty_query_returns_every_row(self):
         Product.objects.all().delete()

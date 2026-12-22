@@ -32,7 +32,11 @@ from rest_framework.filters import BaseFilterBackend, OrderingFilter, SearchFilt
 from rest_framework.settings import api_settings
 
 from snapadmin.conf import get_setting
-from snapadmin.masking import get_masked_fields, user_can_access_field, user_can_view_pii
+from snapadmin.masking import (
+    _hidden_fields as _hidden_filter_fields,
+    _search_path_hidden,
+    _visible_search_fields,
+)
 from snapadmin.registry import get_model_meta
 
 _filterset_cache: dict = {}
@@ -100,61 +104,82 @@ def _allowed_query_params(action: str | None) -> set[str]:
     return allowed
 
 
-def _visible_search_fields(user, model_class, search_fields) -> tuple[str, ...]:
-    """The search fields ``user`` may match a term against on ``model_class``.
+def _es_key_hidden(user, model_class, key: str, hides_something: bool) -> bool:
+    """Whether the Elasticsearch mapping key ``key`` may carry a value hidden from ``user``.
 
-    A search field may carry a DRF prefix (``^name``, ``=code``, ``@body``,
-    ``$re``) and may follow relations (``customer__email``): the prefix is not
-    part of the name, and a related model's hidden field is as hidden as one of
-    the model's own — comparing the raw entry with the hidden names let both
-    through, and a match/no-match on them is an oracle for the hidden value.
+    A key need not be a model field: it can be a property or computed column, a
+    dotted path, or a name such as ``email_suggest``. What such a key holds cannot
+    be read off the code, so it counts as hidden whenever the caller has anything
+    hidden at all (``hides_something``).
     """
-    return tuple(name for name in search_fields if not _search_path_hidden(user, model_class, name))
+    path = key.replace(".", "__")
+    try:
+        field = model_class._meta.get_field(path.split("__")[0])
+    except FieldDoesNotExist:
+        return hides_something
+    names = {field.name, getattr(field, "attname", field.name)}
+    return bool(names & _hidden_filter_fields(user, model_class)) or _search_path_hidden(
+        user, model_class, path
+    )
 
 
-def _search_path_hidden(user, model_class, search_field: str) -> bool:
-    current = model_class
-    for part in search_field.lstrip("^=@$").split("__"):
-        if part in _hidden_filter_fields(user, current):
-            return True
-        try:
-            field = current._meta.get_field(part)
-        except FieldDoesNotExist:
-            return False  # a lookup name, not a field
-        if not field.is_relation or field.related_model is None:
-            return False
-        current = field.related_model
-    return False
+def _es_search_allowlist(user, model_class) -> tuple[str, ...] | None:
+    """The fields an Elasticsearch-routed search may match for ``user``.
 
-
-def _hidden_filter_fields(user, model_class: type[django_models.Model]) -> set[str]:
-    """Names a caller may neither filter, order nor search by on ``model_class``.
-
-    Two independent reasons feed the set: PII masking (unless the caller holds
-    ``view_raw_pii``) and an ``api_field_permissions`` read guard the caller fails.
-    A hidden foreign key is hidden under its column name too (``customer`` and
-    ``customer_id``), because the generated filters expose a foreign key by its
-    column — matching on the field name alone left ``?customer_id=`` as an oracle.
+    ``None`` when nothing is hidden from this caller, so the search runs as
+    declared. Otherwise the visible part of the mapped text fields and of the
+    database fallback's search fields. The ``"*"`` fallback of an index with no
+    mapped text field matches every field, so it is never allowed here.
     """
-    app_label, model_name = model_class._meta.app_label, model_class._meta.model_name or ""
-    hidden = set() if user_can_view_pii(user) else set(get_masked_fields(app_label, model_name))
-    permissions = get_model_meta(model_class, "api_field_permissions", {}) or {}
-    hidden |= {
-        field
-        for field, rule in permissions.items()
-        if isinstance(rule, dict)
-        and rule.get("read")
-        and not user_can_access_field(user, model_class, field, write=False)
+    es_fields = model_class._es_search_fields()
+    database_fields = model_class.get_admin_fields().search_fields
+    candidates = [name for name in dict.fromkeys([*es_fields, *database_fields]) if name != "*"]
+
+    # A computed key can read a related object, so a hidden field one relation
+    # away counts too.
+    related = {
+        field.related_model
+        for field in model_class._meta.get_fields()
+        if field.is_relation and field.related_model is not None
     }
-    for name in list(hidden):
-        try:
-            field = model_class._meta.get_field(name)
-        except FieldDoesNotExist:
-            continue
-        attname = getattr(field, "attname", None)
-        if attname and attname != name:
-            hidden.add(attname)
-    return hidden
+    hides_something = any(_hidden_filter_fields(user, model) for model in {model_class, *related})
+
+    mapping = model_class.get_es_mapping() or {}
+    hidden_keys = {
+        name for name in mapping if _es_key_hidden(user, model_class, name, hides_something)
+    }
+    # ``copy_to`` moves a hidden value into another key.
+    for name in list(hidden_keys):
+        options = mapping[name]
+        targets = options.get("copy_to", ()) if isinstance(options, dict) else ()
+        hidden_keys.update([targets] if isinstance(targets, str) else targets)
+
+    visible = tuple(
+        name
+        for name in _visible_search_fields(user, model_class, candidates)
+        if name not in hidden_keys
+    )
+    searches_everything = "*" in es_fields and hides_something
+    if len(visible) == len(candidates) and not searches_everything:
+        return None
+    return visible
+
+
+def _search_es(user, model_class, method: str, term: str | None, limit: int | None):
+    """``model_class.es_search``/``snap_search`` for an API caller.
+
+    The only way the API layer reaches Elasticsearch search (guarded by
+    ``tests/test_es_search_hidden_fields.py``). Returns ``(results, searchable)``;
+    ``searchable`` is ``False`` when the term has no field this caller may search,
+    in which case ``results`` is empty. ``fields`` is passed only when something
+    is hidden, so a project's override without that parameter keeps working for
+    unrestricted callers.
+    """
+    search = getattr(model_class, method)
+    allowed = _es_search_allowlist(user, model_class) if term else None
+    if allowed is None:
+        return search(term, limit=limit), True
+    return search(term, limit=limit, fields=allowed), bool(allowed)
 
 
 def _param_field(param: str) -> str:

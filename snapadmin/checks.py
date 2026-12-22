@@ -14,6 +14,7 @@ import os
 import re
 import stat
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlparse
 
 from django.apps import AppConfig, apps
@@ -28,7 +29,7 @@ from snapadmin.conf import (
     REST_API_ENABLED_DEFAULT,
     get_setting,
 )
-from snapadmin.registry import get_model_meta, is_registered
+from snapadmin.registry import get_model_meta, is_registered, is_snap_model, meta_for
 
 
 def _resolve_model(dotted: str):
@@ -1084,6 +1085,72 @@ def check_retention_purge_scheduled(app_configs, **kwargs):
     ]
 
 
+def check_plain_model_retention(app_configs, **kwargs) -> list[CheckMessage]:
+    """Retention declared on a plain ``@snap_model`` model that cannot work.
+
+    ``snapadmin.E030``: a retention keyword names a field that is missing or of
+    the wrong type — the purge refuses to delete anything for that model.
+    ``snapadmin.W038``: ``data_retention_*`` written as class attributes without
+    the decorator keywords, which purges nothing.
+    """
+    from snapadmin.registry import _declared_attributes
+    from snapadmin.retention import RETENTION_DEFAULTS, configuration_problems
+
+    messages: list[CheckMessage] = []
+    for model in apps.get_models():
+        if not is_registered(model) or is_snap_model(model):
+            continue
+        label = model._meta.label
+        entry = meta_for(model)
+        if any(name in entry for name in RETENTION_DEFAULTS):
+            messages.extend(
+                Error(
+                    f"{label}: {problem} Nothing is purged for this model.",
+                    hint="Fix the @snap_model data_retention_* keywords.",
+                    obj=model,
+                    id="snapadmin.E030",
+                )
+                for problem in configuration_problems(model)
+            )
+        if "data_retention_days" in entry or "data_retention_date_field" in entry:
+            continue
+        field_names = {field.name for field in model._meta.get_fields()}
+        declared = sorted(
+            (set(RETENTION_DEFAULTS) & set(_declared_attributes(model))) - field_names
+        )
+        if declared:
+            messages.append(
+                Warning(
+                    f"{label} declares {', '.join(declared)} as class attribute(s), which do "
+                    "nothing on a @snap_model model: its rows are never purged.",
+                    hint="Pass data_retention_days or data_retention_date_field to "
+                    "@snap_model(...) instead. Rows past the window are deleted permanently.",
+                    obj=model,
+                    id="snapadmin.W038",
+                )
+            )
+    return messages
+
+
+def check_snap_model_retention(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E031``: ``data_retention_*`` of a ``SnapModel`` subclass that
+    cannot work — a wrong type, or a field that is missing or of the wrong kind.
+    The purge refuses to delete anything for such a model."""
+    from snapadmin.retention import configuration_problems
+
+    return [
+        Error(
+            f"{model._meta.label}: {problem} Nothing is purged for this model.",
+            hint="Fix the data_retention_* attributes of the model (or the decorator keywords).",
+            obj=model,
+            id="snapadmin.E031",
+        )
+        for model in apps.get_models()
+        if is_registered(model) and is_snap_model(model)
+        for problem in configuration_problems(model)
+    ]
+
+
 def check_snap_action_read_only_conflict(app_configs, **kwargs):
     """Error: a ``@snap_action`` declares methods the model's own CRUD policy already blocks.
 
@@ -1355,7 +1422,7 @@ def check_tenant_scoping(app_configs, **kwargs):
         label = model._meta.label
         field_name = tenant_field_name(model)
 
-        if not hasattr(model, "register_admin"):
+        if not is_snap_model(model):
             # A @snap_model-decorated plain model: EsManager's tenant-scoping
             # hook (EsManager.get_queryset) is never its default manager, so
             # the declaration cannot be enforced regardless of the field.
@@ -1389,6 +1456,64 @@ def check_tenant_scoping(app_configs, **kwargs):
             )
 
     return errors
+
+
+def _tenant_model():
+    """The model SNAPADMIN_TENANT_MODEL names, ``None`` when the setting is unset.
+
+    Raises ``LookupError``/``ValueError`` for a value that names no model.
+    """
+    value = get_setting("SNAPADMIN_TENANT_MODEL", None)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(value)
+    return apps.get_model(value)
+
+
+def check_tenant_model_scoping(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W040``: a registered model points at the tenant model and never
+    says whether it is ``tenant_scoped``, so its rows may be visible across tenants.
+
+    Off unless ``SNAPADMIN_TENANT_MODEL`` is set. Only direct ``ForeignKey`` /
+    ``OneToOneField`` relations are seen, not a path through another model.
+    """
+    from django.db import models as django_models
+
+    from snapadmin.tenancy import _declares_tenant_scoped
+
+    try:
+        tenant = _tenant_model()
+    except (LookupError, ValueError):
+        return []  # snapadmin.E029 reports the setting
+    if tenant is None:
+        return []
+
+    messages: list[CheckMessage] = []
+    for model in apps.get_models():
+        if not is_registered(model) or model._meta.app_label == "snapadmin":
+            continue
+        if issubclass(model, tenant) or _declares_tenant_scoped(model):
+            continue
+        names = [
+            field.name
+            for field in model._meta.fields
+            if isinstance(field, django_models.ForeignKey)
+            and field.related_model._meta.concrete_model is tenant._meta.concrete_model
+        ]
+        if names:
+            messages.append(
+                Warning(
+                    f"{model._meta.label} points at the tenant model {tenant._meta.label} "
+                    f"({', '.join(names)}) but never declares tenant_scoped: its rows are "
+                    "not filtered by tenant.",
+                    hint="Set tenant_scoped = True (and tenant_field to the relation's name), "
+                    "or tenant_scoped = False if every tenant may see these rows.",
+                    obj=model,
+                    id="snapadmin.W040",
+                )
+            )
+    return messages
 
 
 #: Above this, SNAPADMIN_FETCH_BY_MAX_VALUES no longer meaningfully bounds the
@@ -1650,35 +1775,69 @@ def _generated_admin_would_render(model) -> bool:
     return not registered_anywhere
 
 
-def check_function_field_arguments(app_configs, **kwargs):
-    """Warn: a ``SnapFunctionField`` / ``@snap_property`` column was given an
-    argument it cannot use (#EXT3o).
+# snapadmin.W033 ("a SnapFunctionField ignores an argument") retired in 0.1.0b12 (#V1a):
+# the constructor raises TypeError for such an argument now. Never reuse this id.
 
-    The constructor accepted ``*args, **kwargs`` and dropped them, so a typo
-    (``show_in_fom=True``) or a flag only an editable field has
-    (``searchable=``, ``filterable=``, ``editable=``) did nothing, with no
-    signal. Every other Snap field rejects an unknown argument through Django's
-    own ``TypeError``; the computed column records what it ignored and this
-    check names it — declared on the model, an abstract base or a mixin.
+
+#: How many field names one snapadmin.I003 message lists before "and N more".
+_NULLABILITY_NAMES_SHOWN = 10
+
+
+def check_snap_field_nullability(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.I003``: Snap fields that are nullable without anyone saying so.
+
+    ``required`` defaults to ``False``, which makes the column ``null=True,
+    blank=True`` — the opposite of a plain Django field. Changing that default
+    would put a migration into every project, so the fields that passed none of
+    ``required``, ``null`` and ``blank`` are listed instead, one message per
+    registered model. Many-to-many fields have no column and are left out.
     """
-    from snapadmin.fields import SnapFunctionField
-    from snapadmin.registry import _declared_attributes
-
-    accepted = "func, verbose_name, show_in_list, show_in_form, safe_html, tab, row"
-    messages = []
+    messages: list[CheckMessage] = []
     for model in apps.get_models():
-        for name, value in _declared_attributes(model).items():
-            unused = getattr(value, "unused_arguments", ())
-            if not isinstance(value, SnapFunctionField) or not unused:
-                continue
+        if not is_registered(model) or model._meta.app_label == "snapadmin":
+            continue
+        names = [
+            field.name
+            for field in model._meta.local_fields
+            if getattr(field, "_snap_nullability_declared", True) is False
+        ]
+        if not names:
+            continue
+        shown = ", ".join(names[:_NULLABILITY_NAMES_SHOWN])
+        if len(names) > _NULLABILITY_NAMES_SHOWN:
+            shown += f" and {len(names) - _NULLABILITY_NAMES_SHOWN} more"
+        messages.append(
+            Info(
+                f"{model._meta.label}: nullable (null=True, blank=True) without saying so: "
+                f"{shown}.",
+                hint="Unlike plain Django, a Snap field is optional unless required=True. Pass "
+                "required=True, or null=True, blank=True to keep it optional (blank=True alone "
+                "for a SnapBooleanField with a default, which keeps its checkbox).",
+                obj=model,
+                id="snapadmin.I003",
+            )
+        )
+    return messages
+
+
+def check_plain_model_admin_keywords(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W042``: admin keywords on a plain model that opts into no admin."""
+    from snapadmin.admin_gen import _ADMIN_KEYWORDS
+
+    messages: list[CheckMessage] = []
+    for model in apps.get_models():
+        if not is_registered(model) or is_snap_model(model):
+            continue
+        entry = meta_for(model)
+        names = [name for name in _ADMIN_KEYWORDS if name in entry]
+        if names and not entry.get("admin_enabled"):
             messages.append(
                 Warning(
-                    f"SnapFunctionField {name!r} on {model._meta.label} ignores argument(s): "
-                    f"{', '.join(unused)}.",
-                    hint=f"A computed column accepts {accepted}; remove the others — they have "
-                    "no effect.",
+                    f"{model._meta.label}: {', '.join(names)} passed to @snap_model without "
+                    "admin_enabled=True, so no admin is generated and they do nothing.",
+                    hint="Add admin_enabled=True, or remove these keywords.",
                     obj=model,
-                    id="snapadmin.W033",
+                    id="snapadmin.W042",
                 )
             )
     return messages
@@ -1707,18 +1866,21 @@ def check_empty_admin_forms(app_configs, **kwargs):
     to ``show_in_form``, and warning about it is noise a project can only silence
     by hiding the genuine cases along with it.
     """
-    from snapadmin.admin_gen import _forward_fields
+    from snapadmin.admin_gen import _admin_option, _forward_fields, _plain_form_fields
 
     empty = sorted(
         model._meta.label
         for model in apps.get_models()
         if is_registered(model)
-        and hasattr(model, "register_admin")
-        and getattr(model, "admin_enabled", True)
+        and _admin_option(model, "admin_enabled")
         # A view-only admin has no form to be empty; it shows the whole row (#EXT3p).
-        and not getattr(model, "admin_read_only", False)
+        and not _admin_option(model, "admin_read_only")
         and _generated_admin_would_render(model)
-        and not any(getattr(f, "show_in_form", None) for f in _forward_fields(model))
+        and not (
+            any(getattr(f, "show_in_form", None) for f in _forward_fields(model))
+            if is_snap_model(model)
+            else _plain_form_fields(model)
+        )
     )
     if not empty:
         return []
@@ -2508,12 +2670,16 @@ def check_masked_models_use_masking_admin(app_configs, **kwargs) -> list[CheckMe
     ]
 
 
-def check_admin_sections_deprecated(app_configs, **kwargs) -> list[CheckMessage]:
-    """Warn: ``admin_sections`` is set, but nothing has ever read it.
+# snapadmin.W026 ("admin_sections is set but has no effect") retired in 0.1.0b12
+# (#V1a): the attribute is removed, and a model still setting it is E032. Never
+# reuse this id.
 
-    The attribute was declared on ``SnapModel`` and documented, yet no code path
-    consumed it (#EXT2h). It is deprecated rather than silently kept: a project
-    that set it believes it configured something.
+
+def check_admin_sections_removed(app_configs, **kwargs) -> list[CheckMessage]:
+    """Error: a model sets ``admin_sections``, removed in 0.1.0b12.
+
+    Nothing ever read it, so a project that sets it believes it configured
+    something; dropping it without a word would leave that belief in place.
     """
     labels = sorted(
         model._meta.label
@@ -2523,12 +2689,12 @@ def check_admin_sections_deprecated(app_configs, **kwargs) -> list[CheckMessage]
     if not labels:
         return []
     return [
-        Warning(
-            f"admin_sections is set on {_format_labels(labels)}, but it has no effect and "
-            "is deprecated; it will be removed in a future release.",
-            hint="Group form fields with the per-field 'tab' and 'row' options, or pass "
-            "'fieldsets' through admin_overrides.",
-            id="snapadmin.W026",
+        Error(
+            f"admin_sections is set on {_format_labels(labels)}, but the attribute was "
+            "removed in 0.1.0b12 and has no effect.",
+            hint="Delete it. Group form fields with the per-field 'tab' and 'row' options, "
+            "or pass 'fieldsets' through admin_overrides.",
+            id="snapadmin.E032",
         )
     ]
 
@@ -2595,10 +2761,43 @@ def _number_problem(value: object, kind: type) -> bool:
     return False
 
 
+def _clock_problem(value: object) -> bool:
+    """Whether ``SNAPADMIN_LIMITS_CLOCK`` is neither unset, a callable nor a path to one."""
+    if isinstance(value, str):
+        try:
+            value = import_string(value)
+        except ImportError:
+            return True
+    return value is not None and not callable(value)
+
+
 def check_setting_values(app_configs, **kwargs) -> list[CheckMessage]:
-    """``snapadmin.E029``: a numeric setting ``int()`` cannot read, or a throttle
-    rate DRF cannot parse — both would fail at use time, far from their cause."""
+    """``snapadmin.E029``: a numeric setting ``int()`` cannot read, a throttle
+    rate DRF cannot parse, a limits clock that cannot be called, or a
+    ``SNAPADMIN_TENANT_MODEL`` that names no model — all would otherwise fail at
+    use time (or silently do nothing), far from their cause."""
     errors: list[CheckMessage] = []
+    clock = get_setting("SNAPADMIN_LIMITS_CLOCK", None)
+    if _clock_problem(clock):
+        errors.append(
+            Error(
+                f"SNAPADMIN_LIMITS_CLOCK is {clock!r}, which is not a callable — every "
+                "snapadmin.limits.reserve() with a window would fail.",
+                hint="Set a callable returning epoch seconds, its dotted path, or leave it unset.",
+                id="snapadmin.E029",
+            )
+        )
+    try:
+        _tenant_model()
+    except (LookupError, ValueError):
+        errors.append(
+            Error(
+                f"SNAPADMIN_TENANT_MODEL is {get_setting('SNAPADMIN_TENANT_MODEL', None)!r}, "
+                "which names no installed model — snapadmin.W040 cannot look for unscoped models.",
+                hint="Write 'app_label.ModelName', or leave it unset to switch the check off.",
+                id="snapadmin.E029",
+            )
+        )
     for name, kind in sorted(_NUMERIC_SETTINGS.items()):
         value = get_setting(name, None)
         if _number_problem(value, kind):
@@ -2736,6 +2935,36 @@ def check_startup_report_setting(app_configs, **kwargs) -> list[CheckMessage]:
     ]
 
 
+def check_export_dir_exposed(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W039``: export files are written where the web serves them.
+
+    An export holds a model's rows; under ``MEDIA_ROOT`` or ``STATIC_ROOT`` a
+    server publishing that directory hands them to anyone who knows the URL,
+    past the download endpoint's permission check. Symlinks are resolved.
+    """
+    from snapadmin.exporting import _effective_export_dir, export_enabled
+
+    if not export_enabled():
+        return []
+    export_path = os.path.realpath(_effective_export_dir())
+    for name in ("MEDIA_ROOT", "STATIC_ROOT"):
+        root = getattr(settings, name, None)
+        if not root:
+            continue
+        served = os.path.realpath(str(root))
+        if Path(export_path).is_relative_to(served):
+            return [
+                Warning(
+                    f"The export directory {export_path} is inside {name}: export files "
+                    "can be downloaded by URL without a permission check.",
+                    hint="Set SNAPADMIN_EXPORT_DIR to a private directory outside MEDIA_ROOT "
+                    "and STATIC_ROOT, and move or delete the files already there.",
+                    id="snapadmin.W039",
+                )
+            ]
+    return []
+
+
 ALL_CHECKS = [
     check_analytics_db_alias,
     check_masked_fields,
@@ -2752,6 +2981,7 @@ ALL_CHECKS = [
     check_backup_sftp_dir,
     check_backup_schedule_cadence,
     check_retention_purge_scheduled,
+    check_plain_model_retention,
     check_snap_action_read_only_conflict,
     check_subject_paths,
     check_fetch_by_max_values,
@@ -2760,6 +2990,7 @@ ALL_CHECKS = [
     check_snapadmin_profile_contradiction,
     check_api_extras_installed,
     check_empty_admin_forms,
+    check_plain_model_admin_keywords,
     check_tenant_scoping,
     check_sharding_config,
     check_sharding_strategy,
@@ -2775,16 +3006,19 @@ ALL_CHECKS = [
     check_backup_configured_but_disabled,
     check_backup_env_file_present,
     check_masked_models_use_masking_admin,
-    check_admin_sections_deprecated,
+    check_admin_sections_removed,
     check_startup_report_setting,
     check_setting_values,
     check_throttle_rates,
     check_removed_storage_settings,
     check_builtin_admins_registered,
-    check_function_field_arguments,
+    check_snap_field_nullability,
+    check_snap_model_retention,
+    check_tenant_model_scoping,
     check_masking_pending_apps,
     check_pii_access_check,
     check_backup_retention,
+    check_export_dir_exposed,
 ]
 
 

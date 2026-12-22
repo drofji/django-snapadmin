@@ -14,6 +14,11 @@ that ``SnapModel`` inherits from — every method keeps living at
 SnapModel; SnapModel.get_admin_fields`` is unaffected), this is purely where
 the implementation lives now.
 
+The methods delegate to module functions that take the model and an options
+reader and write nothing to the model. A plain model opted in with
+``@snap_model(admin_enabled=True)`` is built through the same functions, so it
+gets no method attached to it.
+
 **Imports `snapadmin.models` only inside method bodies, never at module
 level.** ``snapadmin.models`` imports :class:`AdminGenMixin` from here to
 build ``SnapModel``, so a module-level import back would be circular; by the
@@ -24,6 +29,8 @@ costs nothing but a dict lookup.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import apps
@@ -37,42 +44,93 @@ from django.utils.safestring import mark_safe
 
 from snapadmin.conf import get_setting
 from snapadmin.fields import SnapFieldAttributeEnum
+from snapadmin.masking import _HiddenFieldsAdminMixin as _HiddenFieldsAdminMixin  # re-export
 from snapadmin.pagination import EstimatedCountPaginator
-from snapadmin.registry import _declared_attributes, get_model_meta, is_registered
+from snapadmin.registry import (
+    _declared_attributes,
+    get_model_meta,
+    is_registered,
+    is_snap_model,
+    meta_for,
+)
 from snapadmin.sanitize import sanitize_html
 from snapadmin import fields as snapfields
 from snapadmin.unfold_compat import detect_unfold
 
-# Unfold imports — the one process-wide decision snapadmin.admin shares
-# (snapadmin.unfold_compat), so the two modules can never disagree (#EXT3j).
-UNFOLD_INSTALLED, _UNFOLD_FALLBACK_REASON = detect_unfold()
+# The theme is resolved on first use, never at import: importing unfold.admin here
+# would reach get_user_model() while a user model that imports snapadmin is still
+# being defined. ``UNFOLD_INSTALLED``, ``ModelAdmin`` and the filter classes are
+# module attributes all the same, filled in by the module ``__getattr__`` below.
+_THEME_NAMES = (
+    "UNFOLD_INSTALLED",
+    "_UNFOLD_FALLBACK_REASON",
+    "ModelAdmin",
+    "RangeDateFilter",
+    "RangeNumericFilter",
+    "TextFilter",
+    "RelatedDropdownFilter",
+    "ChoicesDropdownFilter",
+)
 
-if UNFOLD_INSTALLED:
-    from unfold.admin import ModelAdmin
-    from unfold.contrib.filters.admin import (
-        RangeDateFilter,
-        RangeNumericFilter,
-        TextFilter,
-        RelatedDropdownFilter,
-        ChoicesDropdownFilter,
-    )
-    from unfold.decorators import display as unfold_display
-else:  # pragma: no cover - the Unfold-absent half; covered by tests/test_unfold_optional.py re-importing this module
-    from django.contrib.admin import ModelAdmin
 
-    RangeDateFilter = admin.DateFieldListFilter
-    RangeNumericFilter = admin.AllValuesFieldListFilter
-    TextFilter = admin.AllValuesFieldListFilter
-    RelatedDropdownFilter = admin.RelatedFieldListFilter
-    ChoicesDropdownFilter = admin.ChoicesFieldListFilter
+def _load_theme() -> dict[str, Any]:
+    installed, reason = detect_unfold()
+    values: dict[str, Any] = {"UNFOLD_INSTALLED": installed, "_UNFOLD_FALLBACK_REASON": reason}
+    if installed:
+        from unfold.admin import ModelAdmin
+        from unfold.contrib.filters import admin as filters
 
-    def unfold_display(description=None, header=False, label=False, **kwargs):
-        def decorator(func):
-            if description:
-                func.short_description = description
-            return func
+        values.update(
+            ModelAdmin=ModelAdmin,
+            RangeDateFilter=filters.RangeDateFilter,
+            RangeNumericFilter=filters.RangeNumericFilter,
+            TextFilter=filters.TextFilter,
+            RelatedDropdownFilter=filters.RelatedDropdownFilter,
+            ChoicesDropdownFilter=filters.ChoicesDropdownFilter,
+        )
+    else:
+        values.update(
+            ModelAdmin=admin.ModelAdmin,
+            RangeDateFilter=admin.DateFieldListFilter,
+            RangeNumericFilter=admin.AllValuesFieldListFilter,
+            TextFilter=admin.AllValuesFieldListFilter,
+            RelatedDropdownFilter=admin.RelatedFieldListFilter,
+            ChoicesDropdownFilter=admin.ChoicesFieldListFilter,
+        )
+    return values
 
-        return decorator
+
+def _theme(name: str) -> Any:
+    """One theme-dependent module attribute; a value already set (or patched) wins."""
+    if name not in globals():
+        for key, value in _load_theme().items():
+            globals().setdefault(key, value)
+    return globals()[name]
+
+
+def __getattr__(name: str) -> Any:
+    if name in _THEME_NAMES:
+        return _theme(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_THEME_NAMES})
+
+
+def unfold_display(description=None, header=False, label=False, **kwargs):
+    """Unfold's ``@display`` when the theme is in use, else a plain description."""
+    if _theme("UNFOLD_INSTALLED"):
+        from unfold.decorators import display
+
+        return display(description=description, header=header, label=label, **kwargs)
+
+    def decorator(func):
+        if description:
+            func.short_description = description
+        return func
+
+    return decorator
 
 
 def _checkbox_widget(model_admin):
@@ -143,6 +201,133 @@ def _token_admin_enabled() -> bool:
     )
 
 
+#: ``@snap_model()`` keywords that configure a generated admin. On a plain model
+#: they do nothing without ``admin_enabled=True`` (snapadmin.W042).
+_ADMIN_KEYWORDS = (
+    "admin_read_only",
+    "admin_list_display_pk",
+    "admin_tabs",
+    "snap_inlines",
+    "admin_mixins",
+    "js_admin_files",
+    "css_admin_files",
+    "compressed_fields",
+    "warn_unsaved_form",
+    "list_filter_submit",
+    "list_per_page",
+    "list_max_show_all",
+    "show_full_result_count",
+)
+
+#: Changelist columns picked for a plain model, next to the primary key, from
+#: fields that carry no ``show_in_list`` flag.
+_PLAIN_LIST_COLUMNS = 5
+
+
+def _admin_option(model: type, name: str) -> Any:
+    """One generated-admin option of ``model``.
+
+    The model's own ``@snap_model()`` keyword wins. Without one a ``SnapModel``
+    answers with its class attribute. A plain model is configured by its keywords
+    only — never by a class attribute, a ``SNAPADMIN_*`` setting or a parent — so
+    it falls back to ``SnapModel``'s default, and both switches to ``False``.
+    """
+    entry = meta_for(model)
+    if name in entry:
+        return entry[name]
+    if is_snap_model(model):
+        return getattr(model, name)
+    if name in ("admin_enabled", "admin_read_only"):
+        return False
+    from snapadmin.models import SnapModel
+
+    return getattr(SnapModel, name)
+
+
+def _validate_admin_keywords(given: dict[str, Any]) -> dict[str, Any]:
+    """Type-check the admin keywords of ``@snap_model()``; lists are copied."""
+    flags = (
+        "admin_enabled",
+        "admin_read_only",
+        "compressed_fields",
+        "warn_unsaved_form",
+        "list_filter_submit",
+        "show_full_result_count",
+        "admin_list_display_pk",
+    )
+    item_types: dict[str, type] = {
+        "admin_tabs": dict,
+        "snap_inlines": type,
+        "admin_mixins": type,
+        "js_admin_files": str,
+        "css_admin_files": str,
+    }
+    checked = dict(given)
+    for name, value in given.items():
+        if name in flags:
+            optional = name == "admin_list_display_pk"
+            if not (isinstance(value, bool) or (optional and value is None)):
+                raise TypeError(f"{name} must be a bool, got {value!r}.")
+        elif name in item_types:
+            if isinstance(value, str) and item_types[name] is str:
+                continue
+            if not isinstance(value, (list, tuple)) or not all(
+                isinstance(item, item_types[name]) for item in value
+            ):
+                raise TypeError(
+                    f"{name} must be a list of {item_types[name].__name__} items, got {value!r}."
+                )
+            checked[name] = list(value)
+        elif isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise TypeError(f"{name} must be a non-negative int, got {value!r}.")
+    return checked
+
+
+def _tenant_column(model) -> str | None:
+    from snapadmin.tenancy import _tenant_model_field_name, is_tenant_scoped
+
+    return _tenant_model_field_name(model) if is_tenant_scoped(model) else None
+
+
+def _plain_form_fields(model, *, read_only: bool = False) -> list[str]:
+    """The form of a plain model's generated admin: ``show_in_form`` decides where
+    a field carries it, else every editable field (every field when view-only)."""
+    tenant = _tenant_column(model)
+    return [
+        field.name
+        for field in _forward_fields(model)
+        if not field.auto_created
+        and tenant not in (field.name, field.attname)
+        and getattr(field, SnapFieldAttributeEnum.SHOW_IN_FORM.value, field.editable or read_only)
+    ]
+
+
+def _plain_list_fields(model, fields: dict) -> list[str]:
+    """``show_in_list`` where a field carries it, else the first few simple columns."""
+    tenant = _tenant_column(model)
+    columns: list[str] = []
+    picked = 0
+    for name, field in fields.items():
+        flag = getattr(field, SnapFieldAttributeEnum.SHOW_IN_LIST.value, None)
+        if flag is None:
+            flag = (
+                picked < _PLAIN_LIST_COLUMNS
+                and getattr(field, "concrete", False)
+                and not field.is_relation
+                and not field.primary_key
+                and not isinstance(
+                    field,
+                    (models.TextField, models.JSONField, models.BinaryField, models.FileField),
+                )
+                and not getattr(field, "is_snap_encrypted", False)
+                and tenant not in (name, field.attname)
+            )
+            picked += bool(flag)
+        if flag:
+            columns.append(name)
+    return columns
+
+
 def _pk_list_column(model: type[models.Model]) -> tuple[str, bool]:
     """``(name, shown)`` for the changelist's primary-key column (#EXT2g).
 
@@ -155,9 +340,11 @@ def _pk_list_column(model: type[models.Model]) -> tuple[str, bool]:
     """
     pk = model._meta.pk
     name = pk.name if pk is not None else "id"
-    override = getattr(model, "admin_list_display_pk", None)
+    override = _admin_option(model, "admin_list_display_pk")
     if override is not None:
         return name, bool(override)
+    if not is_snap_model(model):
+        return name, True
     return name, pk is None or isinstance(pk, models.IntegerField)
 
 
@@ -173,13 +360,13 @@ def _list_filter_for(fields: dict) -> list:
         if not getattr(field, SnapFieldAttributeEnum.FILTERABLE.value, False):
             continue
         if isinstance(field, (models.DateField, models.DateTimeField, models.TimeField)):
-            filters.append((field_name, RangeDateFilter))
+            filters.append((field_name, _theme("RangeDateFilter")))
         elif isinstance(field, (models.IntegerField, models.FloatField, models.DecimalField)):
-            filters.append((field_name, RangeNumericFilter))
+            filters.append((field_name, _theme("RangeNumericFilter")))
         elif isinstance(field, models.ForeignKey):
-            filters.append((field_name, RelatedDropdownFilter))
+            filters.append((field_name, _theme("RelatedDropdownFilter")))
         elif isinstance(field, models.CharField) and field.choices:
-            filters.append((field_name, ChoicesDropdownFilter))
+            filters.append((field_name, _theme("ChoicesDropdownFilter")))
         else:
             filters.append(field_name)
     return filters
@@ -199,6 +386,7 @@ def _wysiwyg_display(model, field_name: str):
             return mark_safe(raw)  # noqa: S308 - safe_html=True: the developer vouches for it
         return mark_safe(sanitize_html(raw))  # noqa: S308 - sanitized on the line itself
 
+    _display.snap_field = field_name  # hidden with its field
     return _display
 
 
@@ -214,7 +402,7 @@ def _function_field_display(field, attr_name: str):
     @unfold_display(description=_function_field_label(field, attr_name), header=True)
     def _display(self, obj):
         val = field.get_display_value(obj)
-        if UNFOLD_INSTALLED:
+        if _theme("UNFOLD_INSTALLED"):
             return [val, None, None]
         return val
 
@@ -420,6 +608,424 @@ def _mark_row_fieldsets(fieldsets):
     return fieldsets
 
 
+def _add_display_columns(
+    model,
+    meta_fields: dict,
+    attr_fields: dict,
+    form_displays: dict[str, Any],
+    list_display: list,
+    generated_overrides: dict[str, Any],
+) -> None:
+    """Add the generated rich-text and computed columns, changing the last two arguments."""
+    # A rich-text column renders HTML, so it is shown through a generated,
+    # sanitizing display method rather than as the raw field.
+    for field_name, field in meta_fields.items():
+        if getattr(field, "wysiwyg", False) and field_name in list_display:
+            method_name = f"safe_html_{field_name}"
+            generated_overrides[method_name] = _wysiwyg_display(model, field_name)
+            list_display[list_display.index(field_name)] = method_name
+
+    for attr_name, attr_value in attr_fields.items():
+        if isinstance(attr_value, snapfields.SnapFunctionField):
+            method_name = f"SnapFunctionField{attr_name.capitalize()}"
+            generated_overrides[method_name] = _function_field_display(attr_value, attr_name)
+            if attr_value.show_in_list:
+                list_display.append(method_name)
+    for method_name, field in form_displays.items():
+        generated_overrides[method_name] = _function_field_form_display(
+            field, method_name.removeprefix("snap_form_")
+        )
+
+
+def _read_admin_fields(model, option: Callable[[str], Any]) -> tuple[Any, dict, dict]:
+    """``(AdminFieldSets, generated callables, computed form rows)`` for ``model``."""
+    from snapadmin.models import AdminFieldSets
+
+    plain = not is_snap_model(model)
+    meta_fields = {
+        f.name: f
+        for f in model._meta.get_fields()
+        if hasattr(f, "name") and not (f.one_to_many or f.one_to_one or f.many_to_many)
+    }
+    forward_fields = _forward_fields(model)
+    # The relations the form can edit: forward foreign keys, one-to-ones
+    # and many-to-manys. Built from get_fields() it also took in reverse
+    # many-to-many relations (a Tag admin listed its products' reverse
+    # accessor as an autocomplete field) and left forward one-to-ones out
+    # (`autocomplete=True` on a SnapOneToOneField did nothing).
+    meta_fields_related = {f.name: f for f in forward_fields if f.is_relation}
+    # The model's own declarations plus those of its abstract bases and plain
+    # mixins (#EXT3o) — not only model.__dict__.
+    attr_fields = _declared_attributes(model)
+
+    read_only = bool(option("admin_read_only"))
+    form_fields = [
+        f.name
+        for f in forward_fields
+        if getattr(f, SnapFieldAttributeEnum.SHOW_IN_FORM.value, None)
+    ]
+    if plain:
+        form_fields = _plain_form_fields(model, read_only=read_only)
+    elif read_only and not form_fields:
+        # A view-only admin with nothing flagged shows the whole row (#EXT3p):
+        # demanding show_in_form on fields nobody may edit was the workaround.
+        form_fields = [f.name for f in forward_fields if not f.auto_created]
+    list_display = [
+        fn
+        for fn, fo in meta_fields.items()
+        if getattr(fo, SnapFieldAttributeEnum.SHOW_IN_LIST.value, True)
+    ]
+    search_fields = [
+        fn
+        for fn, fo in meta_fields.items()
+        if getattr(fo, SnapFieldAttributeEnum.SEARCHABLE.value, False)
+    ]
+    pk_name, show_pk = _pk_list_column(model)
+    if plain:
+        list_display = _plain_list_fields(model, meta_fields)
+        # A plain model searches what its decorator names, plus flagged fields.
+        declared = meta_for(model).get("search_fields") or []
+        search_fields = list(dict.fromkeys([*declared, *search_fields]))
+    elif pk_name not in search_fields:
+        search_fields.append(pk_name)
+
+    all_fields_for_readonly = {**meta_fields, **meta_fields_related}
+    editable_fields = [
+        fn
+        for fn, fo in all_fields_for_readonly.items()
+        if not getattr(fo, SnapFieldAttributeEnum.EDITABLE.value, False)
+    ]
+    updatable_fields = [
+        fn
+        for fn, fo in all_fields_for_readonly.items()
+        if not getattr(fo, SnapFieldAttributeEnum.UPDATABLE.value, True)
+    ]
+
+    # The read-only change-form rows of computed columns declared
+    # show_in_form=True (#EXT3o); the flag was stored and never read before.
+    form_displays = {
+        f"snap_form_{attr_name}": attr_value
+        for attr_name, attr_value in attr_fields.items()
+        if isinstance(attr_value, snapfields.SnapFunctionField) and attr_value.show_in_form
+    }
+
+    def dynamic_get_readonly_fields(self, request, obj=None):
+        if read_only:
+            # Every entry, so the view page's form is built with no input at
+            # all — a non-editable column (auto_now_add) in a form is an error.
+            return self._snap_guard_readonly(request, [*form_fields, *form_displays])
+        fields = [
+            *(
+                fn
+                for fn, fo in all_fields_for_readonly.items()
+                if fn in editable_fields or (fn in updatable_fields and obj and obj.pk)
+            ),
+            # Only on a change form: an add form has no saved row to compute from.
+            *(form_displays if obj is not None else ()),
+        ]
+        return self._snap_guard_readonly(request, fields)
+
+    # Generated callables (this one, the wysiwyg safe_html_<field> displays
+    # below, and the SnapFunctionField displays further down) are stashed
+    # here rather than written into model.admin_overrides. admin_overrides is
+    # the project's own dict; register_admin() merges this stash into
+    # admin_attrs first and admin_overrides last, so a project override
+    # always wins by construction instead of by who wrote into the shared
+    # dict first (#ADM2a). Rebuilt from scratch on every call, so a re-run
+    # (e.g. after a field's safe_html flag changes) always reflects the
+    # current field state.
+    generated_overrides = {"get_readonly_fields": dynamic_get_readonly_fields}
+    if read_only:
+        generated_overrides.update(_read_only_permissions())
+
+    list_filter = _list_filter_for(meta_fields)
+
+    autocomplete_fields = [
+        fn
+        for fn, fo in meta_fields_related.items()
+        # A field without the SnapField flag (a plain Django relation) keeps
+        # the long-standing default of True for a foreign key or a
+        # many-to-many. A one-to-one never took part before, and a plain one
+        # would demand a searchable admin on its target (admin.E039/E040) —
+        # so it joins only when it asks, with autocomplete=True.
+        # A plain model's relation joins only when flagged, so no target admin
+        # has to be searchable (admin.E039/E040).
+        if getattr(fo, SnapFieldAttributeEnum.AUTOCOMPLETE.value, not (plain or fo.one_to_one))
+    ]
+
+    _add_display_columns(
+        model, meta_fields, attr_fields, form_displays, list_display, generated_overrides
+    )
+
+    if pk_name in list_display:
+        list_display.remove(pk_name)
+    if show_pk:
+        list_display.insert(0, pk_name)
+    if plain and not list_display:
+        list_display = ["__str__"]
+    return (
+        AdminFieldSets(form_fields, list_display, search_fields, list_filter, autocomplete_fields),
+        generated_overrides,
+        form_displays,
+    )
+
+
+def _admin_media(option: Callable[[str], Any]) -> tuple[list[str], list[str]]:
+    """The ``(js, css)`` asset lists of one generated admin."""
+    jquery_extra = "" if settings.DEBUG else ".min"
+    js = [
+        f"admin/js/vendor/jquery/jquery{jquery_extra}.js",
+        "admin/js/jquery.init.js",
+        "snapadmin/js/jquery_bridge.js",
+        "snapadmin/js/select2.min.js",
+        "snapadmin/js/admin.js",
+    ]
+    # connectivity.js is opt-in and off by default (#JS2e/DECISIONS.md D18):
+    # it polls /api/health/ and, on a confirmed-down backend, shows a warning
+    # toast and blocks form submits so a user does not lose what they typed.
+    # An always-on client for what is an opt-in offline layer was the bug —
+    # a project with SNAPADMIN_REST_API_ENABLED=False (a documented, supported
+    # setting) got a health poll that 404s forever and a bricked admin. Two
+    # conditions must both hold before it loads: the setting is on, and at
+    # least one registered model actually has offline_mode=True — otherwise
+    # there is no offline layer for it to drive. It also owns
+    # window.SnapAdminToast, which offline.js borrows for its own
+    # "cached / will sync" toast, so it must load before offline.js when both
+    # are present; see tests/test_offline.py::TestConnectivityJsInjection.
+    if get_setting("SNAPADMIN_CONNECTIVITY_ENABLED", False) and _any_offline_capable_model():
+        js.append("snapadmin/js/connectivity.js")
+
+    css = ["snapadmin/css/select2.min.css", "snapadmin/css/admin.css"]
+    # The two theme layers are mutually exclusive, and that is the whole
+    # scoping mechanism: neither sheet carries a theme prefix, so exactly
+    # one of them must reach the page. `admin-stock.css` gives Django's
+    # built-in admin a modern form layout; loading it next to a theme
+    # overrides the theme's own layout instead of complementing it.
+    # `admin-unfold.css` fills the few gaps Unfold leaves. Both come after
+    # `admin.css` so they win the cascade over the shared cosmetics.
+    css.append(
+        "snapadmin/css/admin-unfold.css"
+        if _theme("UNFOLD_INSTALLED")
+        else "snapadmin/css/admin-stock.css"
+    )
+
+    js_files, css_files = option("js_admin_files"), option("css_admin_files")
+    extra_js = [js_files] if isinstance(js_files, str) else list(js_files)
+    extra_css = [css_files] if isinstance(css_files, str) else list(css_files)
+    final_js = list(dict.fromkeys(js + extra_js))
+    if option("offline_mode"):
+        final_js.append("snapadmin/js/offline.js")
+    final_css = list(dict.fromkeys(css + extra_css))
+    return final_js, final_css
+
+
+def _build_admin_class(
+    model,
+    option: Callable[[str], Any],
+    admin_fields,
+    media: tuple[list[str], list[str]],
+    form_displays: dict[str, Any],
+    generated_overrides: dict[str, Any],
+) -> type:
+    """The ``ModelAdmin`` class for ``model``; nothing is written to the model."""
+    from snapadmin.es import EsManager
+    from snapadmin.models import (
+        DjangoAdminClassAttributeEnum,
+        PIIMaskingAdminMixin,
+        SnapSaveMixin,
+        formatted_id,
+    )
+    from snapadmin.tenancy import is_tenant_scoped
+
+    if (
+        not is_snap_model(model)
+        and is_tenant_scoped(model)
+        and not isinstance(model._default_manager, EsManager)
+    ):
+        # Refused even with the check silenced: the admin would show every tenant's rows.
+        raise ImproperlyConfigured(
+            f"{model._meta.label} is tenant_scoped, but its default manager does not scope "
+            "by tenant, so no admin is generated for it (snapadmin.E009)."
+        )
+    ModelAdmin = _theme("ModelAdmin")
+    unfold_installed = _theme("UNFOLD_INSTALLED")
+    form_fields = admin_fields.form_fields
+    list_display = admin_fields.list_display
+    search_fields = admin_fields.search_fields
+    list_filter = admin_fields.list_filter
+    autocomplete_fields = admin_fields.autocomplete_fields
+
+    # With no field flagged, Django's own fallback (every editable field, then
+    # the read-only ones) is the form; building fieldsets from the computed
+    # rows alone would leave it with no input at all.
+    fieldsets = _fieldsets_for(model, form_fields, form_displays) if form_fields else []
+
+    final_js, final_css = media
+
+    # Auto-derive list_select_related from the ForeignKey columns actually shown
+    # in the list view. Rendering an FK column (or a __str__ that walks it) without
+    # this issues one extra query per row — the classic admin N+1. We only join the
+    # FKs that appear in list_display, so we never pull relations we won't display.
+    fk_field_names = {f.name for f in model._meta.get_fields() if getattr(f, "many_to_one", False)}
+    list_select_related = [fn for fn in list_display if fn in fk_field_names]
+
+    # An encrypted column is never sortable. Clicking a changelist header
+    # issues ORDER BY on the column, which holds base64url ciphertext — the
+    # rows come back in an order unrelated to their values, with nothing to
+    # show anything went wrong. Ordering is the one operation that never
+    # passes through the field's own lookup guard, so it has to be taken
+    # away here. snapadmin.E023 covers the Meta.ordering half.
+    encrypted_names = {
+        f.name for f in model._meta.get_fields() if getattr(f, "is_snap_encrypted", False)
+    }
+    sortable_by = [fn for fn in list_display if fn not in encrypted_names]
+
+    A = DjangoAdminClassAttributeEnum
+    admin_attrs = {
+        A.LIST_DISPLAY.value: list_display,
+        A.SEARCH_FIELDS.value: search_fields,
+        A.LIST_FILTER.value: list_filter,
+        A.AUTOCOMPLETE_FIELDS.value: autocomplete_fields,
+        A.INLINES.value: option("snap_inlines"),
+        # Newest-first default for the changelist. Applied here (not on the
+        # base manager) so it never leaks into GROUP BY on aggregations; a
+        # model's explicit Meta.ordering is honoured when set.
+        "ordering": list(model._meta.ordering) or ["-pk"],
+        "sortable_by": sortable_by,
+        "list_select_related": list_select_related or False,
+        "list_per_page": option("list_per_page"),
+        "list_max_show_all": option("list_max_show_all"),
+        "show_full_result_count": option("show_full_result_count"),
+        # Fast, timeout-proof changelist count on huge tables.
+        # Safe by construction: only estimates unfiltered, large PostgreSQL
+        # tables, exact everywhere else (see snapadmin.pagination).
+        "paginator": EstimatedCountPaginator,
+        "formatted_id": formatted_id,
+        A.MEDIA_CLASS.value: type(
+            A.MEDIA_CLASS.value,
+            (),
+            {A.CSS_MEDIA.value: {A.ALL_MEDIA.value: final_css}, A.JS_MEDIA.value: final_js},
+        ),
+    }
+
+    if unfold_installed:
+        admin_attrs.update(
+            {
+                "compressed_fields": option("compressed_fields"),
+                "warn_unsaved_form": option("warn_unsaved_form"),
+                "list_filter_submit": option("list_filter_submit"),
+                "tabs": option("admin_tabs"),
+            }
+        )
+
+    if fieldsets:
+        admin_attrs[A.FIELDSETS.value] = fieldsets
+    else:
+        admin_attrs[A.FIELDS.value] = form_fields
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if isinstance(db_field, (models.TextField, snapfields.SnapTextField)) and getattr(
+            db_field, "wysiwyg", False
+        ):
+            kwargs["widget"] = _wysiwyg_widget()
+        if (
+            isinstance(db_field, snapfields.SnapBooleanField)
+            and db_field._renders_as_checkbox
+            and "widget" not in kwargs
+        ):
+            # The theme's own checkbox: Unfold picks its three-way select for any
+            # boolean whose column is nullable, which every defaulted
+            # SnapBooleanField is (#EXT3g).
+            return db_field.formfield(widget=_checkbox_widget(self), **kwargs)
+        formfield = super(ModelAdmin, self).formfield_for_dbfield(db_field, request, **kwargs)
+        if formfield is not None and db_field.name == _operator_tenant_field(model):
+            # Nullable for the migration's sake, never optional here: a row an
+            # operator creates without a tenant would be an orphan (#EXT3q).
+            formfield.required = True
+        return formfield
+
+    def get_fieldsets(self, request, obj=None):
+        # Through super(), so the guards of PIIMaskingAdminMixin apply.
+        fs = super(generated_base, self).get_fieldsets(request, obj)
+        # A computed row needs a saved row to compute from; the add form (and
+        # "save as new", which takes the add path) leaves it out (#EXT3o).
+        if obj is None and form_displays:
+            fs = _drop_masked_fields(fs, set(form_displays), drop_emptied=True)
+        # An operator bound to all tenants names the new row's tenant (#EXT3q);
+        # under one tenant it stays server-side, and a change never moves a row.
+        operator_tenant = _operator_tenant_field(model) if obj is None else None
+        if operator_tenant and operator_tenant not in set().union(*self._snap_blocked(request)):
+            fs = _with_leading_field(fs, operator_tenant)
+        return _mark_row_fieldsets(fs) if _theme("UNFOLD_INSTALLED") else fs
+
+    # Every generated callable lives on a generated *base*, placed after the
+    # project's admin_mixins (#EXT3n): in the class's own namespace it shadowed
+    # them, so a mixin could neither override nor extend it through super().
+    # Precedence: admin_overrides (the class itself) > admin_mixins > generated
+    # > PIIMaskingAdminMixin > SnapSaveMixin > ModelAdmin — the merge-order rule
+    # of #ADM2a, kept by the MRO instead of by dict order.
+    generated_base = type(
+        f"{model.__name__}GeneratedAdminBase",
+        (),
+        {
+            "formfield_for_dbfield": formfield_for_dbfield,
+            "get_fieldsets": get_fieldsets,
+            **generated_overrides,
+            "snapadmin_generated_base": True,
+            "__module__": model.__module__,
+        },
+    )
+    # help_text of a computed column's read-only row. Django takes the help
+    # text of a non-field entry only from the form's Meta.help_texts.
+    help_texts = {name: field.help_text for name, field in form_displays.items() if field.help_text}
+    if help_texts:
+
+        def get_form(self, request, obj=None, change=False, **kwargs):
+            own = getattr(getattr(self.form, "_meta", None), "help_texts", None)
+            kwargs["help_texts"] = {**help_texts, **(own or {}), **kwargs.get("help_texts", {})}
+            return super(generated_base, self).get_form(request, obj, change, **kwargs)
+
+        generated_base.get_form = get_form  # type: ignore[attr-defined]
+    admin_attrs.update(option("admin_overrides"))
+
+    # Ecosystem admin mixins come first in the MRO so their
+    # behaviour (import/export, versioning, history, object perms) wraps
+    # SnapAdmin's, which in turn wraps Django/Unfold's ModelAdmin.
+    extra_mixins = tuple(option("admin_mixins") or [])
+    parent_classes = extra_mixins + (
+        generated_base,
+        PIIMaskingAdminMixin,
+        SnapSaveMixin,
+        ModelAdmin,
+    )
+    # Set last, after admin_overrides, so a project cannot unset it by accident.
+    # snapadmin.W015 reasons about the form *this* class would render, and the
+    # registration below quietly loses to a project's own @admin.register — so
+    # the check has to be able to ask the live registry which admin actually won
+    # (#EXT1a). An attribute, not an isinstance test: a project may subclass the
+    # generated class, and the mixins above are public and reused by hand-written
+    # admins that SnapAdmin did not build.
+    admin_attrs["snapadmin_generated_admin"] = True
+    # Without this, type() records whichever module the metaclass machinery
+    # was called from (a django.forms internal), so tracebacks and any
+    # "is this admin generated?" test name a module the class is not in (#EXT2k).
+    admin_attrs["__module__"] = model.__module__
+    admin_class = type(f"{model.__name__}Admin", parent_classes, admin_attrs)
+    return admin_class
+
+
+def _register_plain_admin(model: type[models.Model]) -> None:
+    """Generate the admin of an opted-in plain model; a hand-written one wins."""
+    if admin.site.is_registered(model):
+        return
+    option = partial(_admin_option, model)
+    admin_fields, generated_overrides, form_displays = _read_admin_fields(model, option)
+    admin_class = _build_admin_class(
+        model, option, admin_fields, _admin_media(option), form_displays, generated_overrides
+    )
+    admin.site.register(model, admin_class)
+
+
 class AdminGenMixin:
     """``SnapModel``'s generated-admin methods — see the module docstring."""
 
@@ -448,137 +1054,12 @@ class AdminGenMixin:
 
     @classmethod
     def get_admin_fields(cls):
-        from snapadmin.models import AdminFieldSets
-
-        meta_fields = {
-            f.name: f
-            for f in cls._meta.get_fields()
-            if hasattr(f, "name") and not (f.one_to_many or f.one_to_one or f.many_to_many)
-        }
-        forward_fields = _forward_fields(cls)
-        # The relations the form can edit: forward foreign keys, one-to-ones
-        # and many-to-manys. Built from get_fields() it also took in reverse
-        # many-to-many relations (a Tag admin listed its products' reverse
-        # accessor as an autocomplete field) and left forward one-to-ones out
-        # (`autocomplete=True` on a SnapOneToOneField did nothing).
-        meta_fields_related = {f.name: f for f in forward_fields if f.is_relation}
-        # The model's own declarations plus those of its abstract bases and plain
-        # mixins (#EXT3o) — not only cls.__dict__.
-        attr_fields = _declared_attributes(cls)
-
-        form_fields = [
-            f.name
-            for f in forward_fields
-            if getattr(f, SnapFieldAttributeEnum.SHOW_IN_FORM.value, None)
-        ]
-        read_only = bool(getattr(cls, "admin_read_only", False))
-        if read_only and not form_fields:
-            # A view-only admin with nothing flagged shows the whole row (#EXT3p):
-            # demanding show_in_form on fields nobody may edit was the workaround.
-            form_fields = [f.name for f in forward_fields if not f.auto_created]
-        list_display = [
-            fn
-            for fn, fo in meta_fields.items()
-            if getattr(fo, SnapFieldAttributeEnum.SHOW_IN_LIST.value, True)
-        ]
-        search_fields = [
-            fn
-            for fn, fo in meta_fields.items()
-            if getattr(fo, SnapFieldAttributeEnum.SEARCHABLE.value, False)
-        ]
-        pk_name, show_pk = _pk_list_column(cls)
-        if pk_name not in search_fields:
-            search_fields.append(pk_name)
-
-        all_fields_for_readonly = {**meta_fields, **meta_fields_related}
-        editable_fields = [
-            fn
-            for fn, fo in all_fields_for_readonly.items()
-            if not getattr(fo, SnapFieldAttributeEnum.EDITABLE.value, False)
-        ]
-        updatable_fields = [
-            fn
-            for fn, fo in all_fields_for_readonly.items()
-            if not getattr(fo, SnapFieldAttributeEnum.UPDATABLE.value, True)
-        ]
-
-        # The read-only change-form rows of computed columns declared
-        # show_in_form=True (#EXT3o); the flag was stored and never read before.
-        form_displays = {
-            f"snap_form_{attr_name}": attr_value
-            for attr_name, attr_value in attr_fields.items()
-            if isinstance(attr_value, snapfields.SnapFunctionField) and attr_value.show_in_form
-        }
-
-        def dynamic_get_readonly_fields(self, request, obj=None):
-            if read_only:
-                # Every entry, so the view page's form is built with no input at
-                # all — a non-editable column (auto_now_add) in a form is an error.
-                return [*form_fields, *form_displays]
-            return [
-                *(
-                    fn
-                    for fn, fo in all_fields_for_readonly.items()
-                    if fn in editable_fields or (fn in updatable_fields and obj and obj.pk)
-                ),
-                # Only on a change form: an add form has no saved row to compute from.
-                *(form_displays if obj is not None else ()),
-            ]
-
-        # Generated callables (this one, the wysiwyg safe_html_<field> displays
-        # below, and the SnapFunctionField displays further down) are stashed
-        # here rather than written into cls.admin_overrides. admin_overrides is
-        # the project's own dict; register_admin() merges this stash into
-        # admin_attrs first and admin_overrides last, so a project override
-        # always wins by construction instead of by who wrote into the shared
-        # dict first (#ADM2a). Rebuilt from scratch on every call, so a re-run
-        # (e.g. after a field's safe_html flag changes) always reflects the
-        # current field state.
-        generated_overrides = {"get_readonly_fields": dynamic_get_readonly_fields}
-        if read_only:
-            generated_overrides.update(_read_only_permissions())
-
-        list_filter = _list_filter_for(meta_fields)
-
-        autocomplete_fields = [
-            fn
-            for fn, fo in meta_fields_related.items()
-            # A field without the SnapField flag (a plain Django relation) keeps
-            # the long-standing default of True for a foreign key or a
-            # many-to-many. A one-to-one never took part before, and a plain one
-            # would demand a searchable admin on its target (admin.E039/E040) —
-            # so it joins only when it asks, with autocomplete=True.
-            if getattr(fo, SnapFieldAttributeEnum.AUTOCOMPLETE.value, not fo.one_to_one)
-        ]
-
-        # A rich-text column renders HTML, so it is shown through a generated,
-        # sanitizing display method rather than as the raw field.
-        for field_name, field in meta_fields.items():
-            if getattr(field, "wysiwyg", False) and field_name in list_display:
-                method_name = f"safe_html_{field_name}"
-                generated_overrides[method_name] = _wysiwyg_display(cls, field_name)
-                list_display[list_display.index(field_name)] = method_name
-
-        for attr_name, attr_value in attr_fields.items():
-            if isinstance(attr_value, snapfields.SnapFunctionField):
-                method_name = f"SnapFunctionField{attr_name.capitalize()}"
-                generated_overrides[method_name] = _function_field_display(attr_value, attr_name)
-                if attr_value.show_in_list:
-                    list_display.append(method_name)
-        for method_name, field in form_displays.items():
-            generated_overrides[method_name] = _function_field_form_display(
-                field, method_name.removeprefix("snap_form_")
-            )
-
-        if pk_name in list_display:
-            list_display.remove(pk_name)
-        if show_pk:
-            list_display.insert(0, pk_name)
+        admin_fields, generated_overrides, form_displays = _read_admin_fields(
+            cls, partial(_admin_option, cls)
+        )
         cls._admin_generated_overrides = generated_overrides
         cls._admin_generated_form_displays = form_displays
-        return AdminFieldSets(
-            form_fields, list_display, search_fields, list_filter, autocomplete_fields
-        )
+        return admin_fields
 
     @classmethod
     def get_admin_media(cls) -> tuple[list[str], list[str]]:
@@ -589,58 +1070,7 @@ class AdminGenMixin:
         overriding ``register_admin()`` can extend the real lists instead of
         copying a snapshot that rots at the next release.
         """
-        jquery_extra = "" if settings.DEBUG else ".min"
-        js = [
-            f"admin/js/vendor/jquery/jquery{jquery_extra}.js",
-            "admin/js/jquery.init.js",
-            "snapadmin/js/jquery_bridge.js",
-            "snapadmin/js/select2.min.js",
-            "snapadmin/js/admin.js",
-        ]
-        # connectivity.js is opt-in and off by default (#JS2e/DECISIONS.md D18):
-        # it polls /api/health/ and, on a confirmed-down backend, shows a warning
-        # toast and blocks form submits so a user does not lose what they typed.
-        # An always-on client for what is an opt-in offline layer was the bug —
-        # a project with SNAPADMIN_REST_API_ENABLED=False (a documented, supported
-        # setting) got a health poll that 404s forever and a bricked admin. Two
-        # conditions must both hold before it loads: the setting is on, and at
-        # least one registered model actually has offline_mode=True — otherwise
-        # there is no offline layer for it to drive. It also owns
-        # window.SnapAdminToast, which offline.js borrows for its own
-        # "cached / will sync" toast, so it must load before offline.js when both
-        # are present; see tests/test_offline.py::TestConnectivityJsInjection.
-        if get_setting("SNAPADMIN_CONNECTIVITY_ENABLED", False) and _any_offline_capable_model():
-            js.append("snapadmin/js/connectivity.js")
-
-        css = ["snapadmin/css/select2.min.css", "snapadmin/css/admin.css"]
-        # The two theme layers are mutually exclusive, and that is the whole
-        # scoping mechanism: neither sheet carries a theme prefix, so exactly
-        # one of them must reach the page. `admin-stock.css` gives Django's
-        # built-in admin a modern form layout; loading it next to a theme
-        # overrides the theme's own layout instead of complementing it.
-        # `admin-unfold.css` fills the few gaps Unfold leaves. Both come after
-        # `admin.css` so they win the cascade over the shared cosmetics.
-        css.append(
-            "snapadmin/css/admin-unfold.css"
-            if UNFOLD_INSTALLED
-            else "snapadmin/css/admin-stock.css"
-        )
-
-        extra_js = (
-            [cls.js_admin_files]
-            if isinstance(cls.js_admin_files, str)
-            else list(cls.js_admin_files)
-        )
-        extra_css = (
-            [cls.css_admin_files]
-            if isinstance(cls.css_admin_files, str)
-            else list(cls.css_admin_files)
-        )
-        final_js = list(dict.fromkeys(js + extra_js))
-        if cls.offline_mode:
-            final_js.append("snapadmin/js/offline.js")
-        final_css = list(dict.fromkeys(css + extra_css))
-        return final_js, final_css
+        return _admin_media(partial(_admin_option, cls))
 
     @classmethod
     def register_admin(cls) -> None:
@@ -652,179 +1082,18 @@ class AdminGenMixin:
         ``get_readonly_fields`` and the wysiwyg ``safe_html_<field>`` display
         methods (#ADM2a).
         """
-        from snapadmin.models import (
-            DjangoAdminClassAttributeEnum,
-            PIIMaskingAdminMixin,
-            SnapSaveMixin,
-            formatted_id,
-        )
-
-        if not cls.admin_enabled:
+        option = partial(_admin_option, cls)
+        if not option("admin_enabled"):
             return
         admin_fields = cls.get_admin_fields()
-        form_fields = admin_fields.form_fields
-        list_display = admin_fields.list_display
-        search_fields = admin_fields.search_fields
-        list_filter = admin_fields.list_filter
-        autocomplete_fields = admin_fields.autocomplete_fields
-
-        form_displays = getattr(cls, "_admin_generated_form_displays", {})
-        # With no field flagged, Django's own fallback (every editable field, then
-        # the read-only ones) is the form; building fieldsets from the computed
-        # rows alone would leave it with no input at all.
-        fieldsets = _fieldsets_for(cls, form_fields, form_displays) if form_fields else []
-
-        final_js, final_css = cls.get_admin_media()
-
-        # Auto-derive list_select_related from the ForeignKey columns actually shown
-        # in the list view. Rendering an FK column (or a __str__ that walks it) without
-        # this issues one extra query per row — the classic admin N+1. We only join the
-        # FKs that appear in list_display, so we never pull relations we won't display.
-        fk_field_names = {
-            f.name for f in cls._meta.get_fields() if getattr(f, "many_to_one", False)
-        }
-        list_select_related = [fn for fn in list_display if fn in fk_field_names]
-
-        # An encrypted column is never sortable. Clicking a changelist header
-        # issues ORDER BY on the column, which holds base64url ciphertext — the
-        # rows come back in an order unrelated to their values, with nothing to
-        # show anything went wrong. Ordering is the one operation that never
-        # passes through the field's own lookup guard, so it has to be taken
-        # away here. snapadmin.E023 covers the Meta.ordering half.
-        encrypted_names = {
-            f.name for f in cls._meta.get_fields() if getattr(f, "is_snap_encrypted", False)
-        }
-        sortable_by = [fn for fn in list_display if fn not in encrypted_names]
-
-        A = DjangoAdminClassAttributeEnum
-        admin_attrs = {
-            A.LIST_DISPLAY.value: list_display,
-            A.SEARCH_FIELDS.value: search_fields,
-            A.LIST_FILTER.value: list_filter,
-            A.AUTOCOMPLETE_FIELDS.value: autocomplete_fields,
-            A.INLINES.value: cls.snap_inlines,
-            # Newest-first default for the changelist. Applied here (not on the
-            # base manager) so it never leaks into GROUP BY on aggregations; a
-            # model's explicit Meta.ordering is honoured when set.
-            "ordering": list(cls._meta.ordering) or ["-pk"],
-            "sortable_by": sortable_by,
-            "list_select_related": list_select_related or False,
-            "list_per_page": cls.list_per_page,
-            "list_max_show_all": cls.list_max_show_all,
-            "show_full_result_count": cls.show_full_result_count,
-            # Fast, timeout-proof changelist count on huge tables.
-            # Safe by construction: only estimates unfiltered, large PostgreSQL
-            # tables, exact everywhere else (see snapadmin.pagination).
-            "paginator": EstimatedCountPaginator,
-            "formatted_id": formatted_id,
-            A.MEDIA_CLASS.value: type(
-                A.MEDIA_CLASS.value,
-                (),
-                {A.CSS_MEDIA.value: {A.ALL_MEDIA.value: final_css}, A.JS_MEDIA.value: final_js},
-            ),
-        }
-
-        if UNFOLD_INSTALLED:
-            admin_attrs.update(
-                {
-                    "compressed_fields": cls.compressed_fields,
-                    "warn_unsaved_form": cls.warn_unsaved_form,
-                    "list_filter_submit": cls.list_filter_submit,
-                    "tabs": cls.admin_tabs,
-                }
-            )
-
-        if fieldsets:
-            admin_attrs[A.FIELDSETS.value] = fieldsets
-        else:
-            admin_attrs[A.FIELDS.value] = form_fields
-
-        def formfield_for_dbfield(self, db_field, request, **kwargs):
-            if isinstance(db_field, (models.TextField, snapfields.SnapTextField)) and getattr(
-                db_field, "wysiwyg", False
-            ):
-                kwargs["widget"] = _wysiwyg_widget()
-            if (
-                isinstance(db_field, snapfields.SnapBooleanField)
-                and db_field._renders_as_checkbox
-                and "widget" not in kwargs
-            ):
-                # The theme's own checkbox: Unfold picks its three-way select for any
-                # boolean whose column is nullable, which every defaulted
-                # SnapBooleanField is (#EXT3g).
-                return db_field.formfield(widget=_checkbox_widget(self), **kwargs)
-            formfield = super(ModelAdmin, self).formfield_for_dbfield(db_field, request, **kwargs)
-            if formfield is not None and db_field.name == _operator_tenant_field(cls):
-                # Nullable for the migration's sake, never optional here: a row an
-                # operator creates without a tenant would be an orphan (#EXT3q).
-                formfield.required = True
-            return formfield
-
-        def get_fieldsets(self, request, obj=None):
-            # If we have rows, Unfold needs specific layout classes
-            fs = super(ModelAdmin, self).get_fieldsets(request, obj)
-
-            # PII masking: drop masked fields from the change form for
-            # users without PII access, so raw values never reach an editable
-            # input. The changelist shows them masked (see PIIMaskingAdminMixin).
-            from snapadmin.masking import get_masked_fields, user_can_view_pii
-
-            masked = set(get_masked_fields(cls._meta.app_label, cls._meta.model_name))
-            if masked and not user_can_view_pii(request.user):
-                fs = _drop_masked_fields(fs, masked)
-            # A computed row needs a saved row to compute from; the add form (and
-            # "save as new", which takes the add path) leaves it out (#EXT3o).
-            if obj is None and form_displays:
-                fs = _drop_masked_fields(fs, set(form_displays), drop_emptied=True)
-            # An operator bound to all tenants names the new row's tenant (#EXT3q);
-            # under one tenant it stays server-side, and a change never moves a row.
-            operator_tenant = _operator_tenant_field(cls) if obj is None else None
-            if operator_tenant:
-                fs = _with_leading_field(fs, operator_tenant)
-            return _mark_row_fieldsets(fs) if UNFOLD_INSTALLED else fs
-
-        # Every generated callable lives on a generated *base*, placed after the
-        # project's admin_mixins (#EXT3n): in the class's own namespace it shadowed
-        # them, so a mixin could neither override nor extend it through super().
-        # Precedence: admin_overrides (the class itself) > admin_mixins > generated
-        # > PIIMaskingAdminMixin > SnapSaveMixin > ModelAdmin — the merge-order rule
-        # of #ADM2a, kept by the MRO instead of by dict order.
-        generated_base = type(
-            f"{cls.__name__}GeneratedAdminBase",
-            (),
-            {
-                "formfield_for_dbfield": formfield_for_dbfield,
-                "get_fieldsets": get_fieldsets,
-                **getattr(cls, "_admin_generated_overrides", {}),
-                "snapadmin_generated_base": True,
-                "__module__": cls.__module__,
-            },
+        admin_class = _build_admin_class(
+            cls,
+            option,
+            admin_fields,
+            cls.get_admin_media(),
+            getattr(cls, "_admin_generated_form_displays", {}),
+            getattr(cls, "_admin_generated_overrides", {}),
         )
-        admin_attrs.update(getattr(cls, "admin_overrides", {}))
-
-        # Ecosystem admin mixins come first in the MRO so their
-        # behaviour (import/export, versioning, history, object perms) wraps
-        # SnapAdmin's, which in turn wraps Django/Unfold's ModelAdmin.
-        extra_mixins = tuple(getattr(cls, "admin_mixins", []) or [])
-        parent_classes = extra_mixins + (
-            generated_base,
-            PIIMaskingAdminMixin,
-            SnapSaveMixin,
-            ModelAdmin,
-        )
-        # Set last, after admin_overrides, so a project cannot unset it by accident.
-        # snapadmin.W015 reasons about the form *this* class would render, and the
-        # registration below quietly loses to a project's own @admin.register — so
-        # the check has to be able to ask the live registry which admin actually won
-        # (#EXT1a). An attribute, not an isinstance test: a project may subclass the
-        # generated class, and the mixins above are public and reused by hand-written
-        # admins that SnapAdmin did not build.
-        admin_attrs["snapadmin_generated_admin"] = True
-        # Without this, type() records whichever module the metaclass machinery
-        # was called from (a django.forms internal), so tracebacks and any
-        # "is this admin generated?" test name a module the class is not in (#EXT2k).
-        admin_attrs["__module__"] = cls.__module__
-        admin_class = type(f"{cls.__name__}Admin", parent_classes, admin_attrs)
         try:
             # cls is the SnapModel this mixin is mixed into.
             admin.site.register(cast("type[models.Model]", cls), admin_class)
@@ -840,12 +1109,13 @@ class AdminGenMixin:
         for model in apps.get_models():
             if not is_registered(model):
                 continue
-            # register_admin() is SnapModel's own generator — it reads the Snap
-            # field flags to build fieldsets, filters and list columns. A plain
-            # model registered with @snap_model has no such method (and no Snap
-            # fields to read), so it keeps whatever admin the project wrote for
-            # it by hand instead of being handed a generated one.
-            if not hasattr(model, "register_admin"):
+            if app_label is not None and model._meta.app_label != app_label:
                 continue
-            if app_label is None or model._meta.app_label == app_label:
+            # register_admin() is SnapModel's own generator. A plain model has no
+            # such method (and gets none); it opts in with its own
+            # @snap_model(admin_enabled=True) keyword, else it keeps whatever
+            # admin the project wrote for it.
+            if hasattr(model, "register_admin"):
                 model.register_admin()
+            elif meta_for(model).get("admin_enabled"):
+                _register_plain_admin(model)

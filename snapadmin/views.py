@@ -109,6 +109,7 @@ class DashboardView(StaffRequiredMixin, TemplateView):
         from django.contrib import admin
 
         from snapadmin.registry import get_model_meta, is_registered
+        from snapadmin.retention import retention_setting
 
         registered_models = []
 
@@ -151,7 +152,7 @@ class DashboardView(StaffRequiredMixin, TemplateView):
                         f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist"
                     ),
                     "es_mode": es_mode.value if hasattr(es_mode, "value") else str(es_mode),
-                    "retention_days": get_model_meta(model, "data_retention_days", None),
+                    "retention_days": retention_setting(model, "data_retention_days"),
                 }
                 registered_models.append(model_info)
                 # SnapAdmin's own models (tokens, audit log, jobs) never pass

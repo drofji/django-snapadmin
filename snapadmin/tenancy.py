@@ -48,7 +48,7 @@ from django.utils.translation import gettext_lazy as _
 
 from snapadmin.conf import get_setting
 from snapadmin.logging_config import get_logger
-from snapadmin.registry import get_model_meta
+from snapadmin.registry import get_model_meta, meta_for
 
 logger = get_logger(__name__)
 
@@ -186,6 +186,19 @@ def _nested(*contexts: AbstractContextManager[Any]) -> Iterator[None]:
         for context in contexts:
             stack.enter_context(context)
         yield
+
+
+def _declares_tenant_scoped(model: type[django_models.Model]) -> bool:
+    """Whether the project said anything about ``tenant_scoped`` for ``model``.
+
+    ``SnapModel`` itself carries ``tenant_scoped = False``, so the value alone
+    cannot tell "declared False" (an opt-out of ``snapadmin.W040``) from silence.
+    """
+    from snapadmin.models import SnapModel
+
+    if "tenant_scoped" in meta_for(model):
+        return True
+    return any("tenant_scoped" in vars(klass) for klass in model.__mro__ if klass is not SnapModel)
 
 
 def is_tenant_scoped(model: type[django_models.Model]) -> bool:

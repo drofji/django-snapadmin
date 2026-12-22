@@ -36,7 +36,8 @@ that aren't obvious from the code.
   coverage (`pytest --cov=snapadmin --cov-branch --cov-fail-under=100`).
   The same suite ships in the **sdist** (never the wheel): `pip download --no-binary :all:
   --no-deps django-snapadmin`, unpack, install the test dependencies, and run `python -m pytest`
-  inside the unpacked directory.
+  inside the unpacked directory. Step by step:
+  [Run the suite against your own environment](https://drofji.github.io/django-snapadmin/#testing-sdist).
   The suite runs in a **random order** every time (`pytest-randomly`), because a test that only
   passes where the alphabet happens to put it is not passing for the right reason. Every run
   prints the seed it used:

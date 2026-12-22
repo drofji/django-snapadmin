@@ -515,7 +515,6 @@ class TestSingleFlightAndCancellation:
         assert summary == {
             "outcome": "job_skipped",
             "job_skipped": True,
-            "skipped": True,
             "reason": "already processing or finished",
         }
         assert Category.objects.count() == 0

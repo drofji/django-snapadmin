@@ -18,6 +18,7 @@ the informational ``snapadmin.I001``.
 
 from __future__ import annotations
 
+from django.apps import AppConfig
 from django.conf import settings
 
 from snapadmin.logging_config import get_logger
@@ -44,8 +45,24 @@ def detect_unfold() -> tuple[bool, str | None]:
     return _decision
 
 
+def _names_unfold(entry: str) -> bool:
+    """Whether an ``INSTALLED_APPS`` entry is Unfold: the package, or any
+    ``AppConfig`` path (``unfold.apps.BasicAppConfig``) whose app name is it.
+
+    Runs before the app registry is ready, so ``apps.is_installed`` cannot be
+    asked. A broken entry is skipped: Django reports it itself.
+    """
+    if entry == "unfold":
+        return True
+    try:
+        return AppConfig.create(entry).name == "unfold"
+    except Exception as exc:
+        logger.debug("snapadmin.unfold_entry_unresolved", entry=entry, error=str(exc))
+        return False
+
+
 def _decide() -> tuple[bool, str | None]:
-    if "unfold" not in settings.INSTALLED_APPS:
+    if not any(_names_unfold(entry) for entry in settings.INSTALLED_APPS):
         return False, NOT_INSTALLED
     try:
         import unfold.admin  # noqa: F401

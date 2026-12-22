@@ -92,6 +92,10 @@ subsystem probe (DB / Elasticsearch / REST API / GraphQL) is down — a hung sub
 is both restarted and reported. Set `SNAPADMIN_HEALTH_ALERT_EMAILS` in `demo/.env` to
 receive the alert.
 
+`SearchLog` has no database copy: when Elasticsearch fails, saving or deleting one
+shows an error in the admin and answers 503 over REST, and `SearchLog.es_count()` /
+`es_aggregate()` raise `SnapEsUnavailable` instead of reporting zero.
+
 With Elasticsearch running, the demo's `Product` (DUAL) and `SearchLog` (ES_ONLY)
 models exercise the resumable bulk reindex — run it against the seeded data to
 watch live progress, then try the flags:
@@ -188,6 +192,11 @@ export ceilings from a web form, with no deploy trail.
 > `Setting.objects.filter(name__in=[...]).delete()`, or just recreate the demo
 > database. Fresh databases never get them.
 
+Every Snap field in the demo states its nullability (`required`, `null` or `blank`), so
+`manage.py check` reports no `snapadmin.I003`; the Showcase change form shows a computed column's
+`help_text`. The demo has no tenant model (`Order.tenant_id` is a plain string), so
+`SNAPADMIN_TENANT_MODEL` stays unset.
+
 ## Security controls on display
 
 This project deliberately exercises SnapAdmin's security posture — the same
@@ -195,8 +204,11 @@ controls documented in the root [`SECURITY.md`](../SECURITY.md): the staff-gated
 system dashboard, PII masking (`SNAPADMIN_MASKED_FIELDS` + the per-field
 `SNAPADMIN_MASKING_RULES`, applied to `CustomerProfile.bio`), field-level
 permission guards (`api_field_permissions` on `LegacyStockLevel.reorder_cost`,
-which decides whether a field is in the response at all — the orthogonal control
-to masking, which only decides whether a visible value is starred), the immutable
+which decides whether a field is shown at all, in the API, the generated admin that plain
+model opts into (`admin_enabled=True`) and exports — the orthogonal control
+to masking, which only decides whether a visible value is starred), GDPR
+retention on a plain model (`LegacyStockLevel`, `data_retention_days=3650` on `counted_at`; older
+counts are deleted permanently), the immutable
 audit trail and its per-object diff timeline, per-model API field-exposure/write
 allowlists, API pagination and throttling, and the validated async export. Treat
 `demo/` as a reference for how to wire those into a real project, not just a

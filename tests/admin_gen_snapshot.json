@@ -1,0 +1,1516 @@
+{
+ "demo.AuditLog": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "has_add_permission",
+   "has_change_permission",
+   "has_delete_permission",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "AuditLogAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "action",
+      "user_email",
+      "created_at",
+      "delete_at"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "action",
+   "user_email",
+   "created_at",
+   "delete_at"
+  ],
+  "list_filter": [
+   [
+    "created_at",
+    "RangeDateFilter"
+   ],
+   [
+    "delete_at",
+    "RangeDateFilter"
+   ]
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "AuditLogAdmin",
+   "AuditLogGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "action",
+   "user_email",
+   "created_at",
+   "delete_at"
+  ],
+  "readonly_change": [
+   "action",
+   "user_email",
+   "created_at",
+   "delete_at"
+  ],
+  "search_fields": [
+   "action",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "action",
+   "user_email",
+   "created_at",
+   "delete_at"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Category": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "CategoryAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "name",
+      [
+       "slug",
+       "is_active"
+      ]
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "name",
+   "slug",
+   "is_active"
+  ],
+  "list_filter": [],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "CategoryAdmin",
+   "CategoryGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [],
+  "readonly_change": [],
+  "search_fields": [
+   "name",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "name",
+   "slug",
+   "is_active"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Customer": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "SnapFunctionFieldStatus_badge",
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "CustomerAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      [
+       "first_name",
+       "last_name"
+      ],
+      [
+       "email",
+       "active"
+      ]
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "first_name",
+   "last_name",
+   "email",
+   "active",
+   "SnapFunctionFieldStatus_badge"
+  ],
+  "list_filter": [
+   [
+    "origin",
+    "ChoicesDropdownFilter"
+   ],
+   "active"
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js",
+    "snapadmin/js/offline.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "CustomerAdmin",
+   "CustomerGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [],
+  "readonly_change": [],
+  "search_fields": [
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "first_name",
+   "last_name",
+   "email",
+   "active",
+   "SnapFunctionFieldStatus_badge"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.CustomerProfile": {
+  "autocomplete_fields": [
+   "customer"
+  ],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "CustomerProfileAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "customer",
+      "newsletter",
+      "bio",
+      "tax_id"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "newsletter",
+   "bio",
+   "tax_id_bi"
+  ],
+  "list_filter": [
+   "newsletter"
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "CustomerProfileAdmin",
+   "CustomerProfileGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "tax_id_bi"
+  ],
+  "readonly_change": [
+   "tax_id_bi"
+  ],
+  "search_fields": [
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "newsletter",
+   "bio",
+   "tax_id_bi"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.ExchangeRate": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "ExchangeRateAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "code",
+      "base",
+      "rate"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "code",
+   "base",
+   "rate",
+   "synced_at",
+   "last_seen"
+  ],
+  "list_filter": [
+   "base",
+   [
+    "rate",
+    "RangeNumericFilter"
+   ]
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "ExchangeRateAdmin",
+   "ExchangeRateGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "synced_at"
+  ],
+  "readonly_change": [
+   "synced_at"
+  ],
+  "search_fields": [
+   "code",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "code",
+   "base",
+   "rate",
+   "synced_at",
+   "last_seen"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Order": {
+  "autocomplete_fields": [
+   "customer"
+  ],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "OrderAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "customer",
+      "total"
+     ]
+    }
+   ]
+  ],
+  "inlines": [
+   "OrderItemInline"
+  ],
+  "list_display": [
+   "id",
+   "customer",
+   "total",
+   "created_at",
+   "tenant_id"
+  ],
+  "list_filter": [
+   [
+    "total",
+    "RangeNumericFilter"
+   ]
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": [
+   "customer"
+  ],
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "OrderAdmin",
+   "OrderGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "created_at"
+  ],
+  "readonly_change": [
+   "created_at"
+  ],
+  "search_fields": [
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "customer",
+   "total",
+   "created_at",
+   "tenant_id"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.OrderItem": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "SnapFunctionFieldLine_total",
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snap_form_line_total",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "OrderItemAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "product",
+      "quantity",
+      "price",
+      "snap_form_line_total"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "order",
+   "product",
+   "quantity",
+   "price",
+   "SnapFunctionFieldLine_total"
+  ],
+  "list_filter": [],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": [
+   "order",
+   "product"
+  ],
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "OrderItemAdmin",
+   "OrderItemGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [],
+  "readonly_change": [
+   "snap_form_line_total"
+  ],
+  "search_fields": [
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "order",
+   "product",
+   "quantity",
+   "price",
+   "SnapFunctionFieldLine_total"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Product": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "SnapFunctionFieldStatus_badge",
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "safe_html_description",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "ProductAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": true,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "category",
+      "tags",
+      "name",
+      [
+       "price",
+       "available"
+      ],
+      "description"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "category",
+   "name",
+   "price",
+   "available",
+   "safe_html_description",
+   "SnapFunctionFieldStatus_badge"
+  ],
+  "list_filter": [
+   [
+    "category",
+    "RelatedDropdownFilter"
+   ],
+   [
+    "price",
+    "RangeNumericFilter"
+   ],
+   "available"
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": [
+   "category"
+  ],
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "ProductAdmin",
+   "ProductGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [],
+  "readonly_change": [],
+  "search_fields": [
+   "name",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "category",
+   "name",
+   "price",
+   "available",
+   "safe_html_description",
+   "SnapFunctionFieldStatus_badge"
+  ],
+  "tabs": [
+   {
+    "link": "#",
+    "title": "General"
+   },
+   {
+    "link": "#",
+    "title": "Advanced"
+   }
+  ],
+  "warn_unsaved_form": true
+ },
+ "demo.SearchLog": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "SearchLogAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "query"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "query",
+   "results_count",
+   "timestamp",
+   "user_agent"
+  ],
+  "list_filter": [
+   [
+    "timestamp",
+    "RangeDateFilter"
+   ]
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "SearchLogAdmin",
+   "SearchLogGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "timestamp"
+  ],
+  "readonly_change": [
+   "timestamp"
+  ],
+  "search_fields": [
+   "query",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "query",
+   "results_count",
+   "timestamp",
+   "user_agent"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Showcase": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "SnapFunctionFieldSummary",
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_form",
+   "get_readonly_fields",
+   "safe_html_rich_text_field",
+   "safe_html_wysiwyg_field",
+   "snap_form_summary",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "ShowcaseAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": true,
+  "fieldsets": [
+   [
+    "Text Content",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "char_field",
+      [
+       "text_field",
+       "wysiwyg_field"
+      ],
+      "snap_form_summary"
+     ]
+    }
+   ],
+   [
+    "Numbers",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "integer_field",
+      "positive_integer",
+      "float_field",
+      "decimal_field",
+      "big_int"
+     ]
+    }
+   ],
+   [
+    "Dates & Times",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "date_field",
+      "datetime_field",
+      "time_field",
+      "duration_field"
+     ]
+    }
+   ],
+   [
+    "Specialized",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "email_field",
+      "slug_field",
+      "url_field",
+      "uuid_field",
+      "ip_field"
+     ]
+    }
+   ],
+   [
+    "Assets",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "image_field",
+      "file_field",
+      "boolean_field",
+      "json_field"
+     ]
+    }
+   ],
+   [
+    "Extended",
+    {
+     "classes": [
+      "tab"
+     ],
+     "fields": [
+      "rich_text_field",
+      "phone_field",
+      "color_field",
+      "small_int_field",
+      "pos_small_int_field",
+      "pos_big_int_field"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "id",
+   "char_field",
+   "text_field",
+   "safe_html_wysiwyg_field",
+   "char_length",
+   "integer_field",
+   "positive_integer",
+   "float_field",
+   "decimal_field",
+   "big_int",
+   "date_field",
+   "datetime_field",
+   "time_field",
+   "duration_field",
+   "email_field",
+   "slug_field",
+   "url_field",
+   "uuid_field",
+   "ip_field",
+   "image_field",
+   "file_field",
+   "boolean_field",
+   "json_field",
+   "safe_html_rich_text_field",
+   "phone_field",
+   "color_field",
+   "small_int_field",
+   "pos_small_int_field",
+   "pos_big_int_field",
+   "SnapFunctionFieldSummary"
+  ],
+  "list_filter": [
+   [
+    "integer_field",
+    "RangeNumericFilter"
+   ],
+   [
+    "date_field",
+    "RangeDateFilter"
+   ],
+   [
+    "datetime_field",
+    "RangeDateFilter"
+   ],
+   "boolean_field"
+  ],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "ShowcaseAdmin",
+   "ShowcaseGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [
+   "char_length"
+  ],
+  "readonly_change": [
+   "char_length",
+   "snap_form_summary"
+  ],
+  "search_fields": [
+   "char_field",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "id",
+   "char_field",
+   "text_field",
+   "safe_html_wysiwyg_field",
+   "char_length",
+   "integer_field",
+   "positive_integer",
+   "float_field",
+   "decimal_field",
+   "big_int",
+   "date_field",
+   "datetime_field",
+   "time_field",
+   "duration_field",
+   "email_field",
+   "slug_field",
+   "url_field",
+   "uuid_field",
+   "ip_field",
+   "image_field",
+   "file_field",
+   "boolean_field",
+   "json_field",
+   "safe_html_rich_text_field",
+   "phone_field",
+   "color_field",
+   "small_int_field",
+   "pos_small_int_field",
+   "pos_big_int_field",
+   "SnapFunctionFieldSummary"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ },
+ "demo.Tag": {
+  "autocomplete_fields": [],
+  "base_namespace": [
+   "formfield_for_dbfield",
+   "get_fieldsets",
+   "get_readonly_fields",
+   "snapadmin_generated_base"
+  ],
+  "class": [
+   "TagAdmin",
+   "demo.apps.shop.models"
+  ],
+  "compressed_fields": false,
+  "fieldsets": [
+   [
+    null,
+    {
+     "fields": [
+      "name"
+     ]
+    }
+   ]
+  ],
+  "inlines": [],
+  "list_display": [
+   "name"
+  ],
+  "list_filter": [],
+  "list_filter_submit": true,
+  "list_max_show_all": 200,
+  "list_per_page": 100,
+  "list_select_related": false,
+  "media": [
+   [
+    "admin/js/vendor/jquery/jquery.min.js",
+    "admin/js/jquery.init.js",
+    "snapadmin/js/jquery_bridge.js",
+    "snapadmin/js/select2.min.js",
+    "snapadmin/js/admin.js",
+    "snapadmin/js/connectivity.js"
+   ],
+   {
+    "all": [
+     "snapadmin/css/select2.min.css",
+     "snapadmin/css/admin.css",
+     "snapadmin/css/admin-unfold.css"
+    ]
+   }
+  ],
+  "mro": [
+   "TagAdmin",
+   "TagGeneratedAdminBase",
+   "PIIMaskingAdminMixin",
+   "_HiddenFieldsAdminMixin",
+   "SnapSaveMixin",
+   "ModelAdmin",
+   "FormFieldModelAdminMixin",
+   "ActionModelAdminMixin",
+   "DatasetModelAdminMixin",
+   "NestedInlinesModelAdminMixin",
+   "ModelAdmin",
+   "BaseModelAdmin",
+   "object"
+  ],
+  "namespace": [
+   "Media",
+   "autocomplete_fields",
+   "compressed_fields",
+   "fieldsets",
+   "formatted_id",
+   "inlines",
+   "list_display",
+   "list_filter",
+   "list_filter_submit",
+   "list_max_show_all",
+   "list_per_page",
+   "list_select_related",
+   "media",
+   "ordering",
+   "paginator",
+   "search_fields",
+   "show_full_result_count",
+   "snapadmin_generated_admin",
+   "sortable_by",
+   "tabs",
+   "warn_unsaved_form"
+  ],
+  "ordering": [
+   "-pk"
+  ],
+  "paginator": "EstimatedCountPaginator",
+  "readonly_add": [],
+  "readonly_change": [],
+  "search_fields": [
+   "name",
+   "id"
+  ],
+  "show_full_result_count": true,
+  "sortable_by": [
+   "name"
+  ],
+  "tabs": [],
+  "warn_unsaved_form": true
+ }
+}

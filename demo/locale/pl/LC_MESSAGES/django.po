@@ -281,6 +281,10 @@ msgstr "Dodatnia mała liczba całkowita"
 msgid "Pos. Big Integer"
 msgstr "Dodatnia duża liczba całkowita"
 
+#: apps/shop/models.py
+msgid "Built from the text and integer fields."
+msgstr "Tworzone z pola tekstowego i całkowitego."
+
 msgid "Computed Summary"
 msgstr "Wyliczone podsumowanie"
 

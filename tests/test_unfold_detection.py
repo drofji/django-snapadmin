@@ -15,7 +15,10 @@ silent.
 from __future__ import annotations
 
 import ast
+import os
 import pathlib
+import subprocess
+import sys
 
 import pytest
 from structlog.testing import capture_logs
@@ -27,12 +30,14 @@ PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "snapadmin"
 
 #: Handlers allowed to stay silent — "<path>:<enclosing function>" -> why.
 SILENT_BY_DESIGN = {
+    "api/__init__.py:<module>": "drf-spectacular is optional; without it there is no schema to describe",
     "api/exports.py:create": "answers 503 naming the [celery] extra — the caller is told",
     "api/reindex.py:post": "answers 503 naming the [celery] extra — the caller is told",
     "checks.py:_schedule_period_hours": "celery is the optional [celery] extra; no schedule to judge",
     "checks.py:check_snap_action_read_only_conflict": "urls.py raises the pointed error for missing API deps",
     "checks.py:check_sharding_strategy": "reported as snapadmin.E014 with the import error",
     "checks.py:_extra_settings_in_play": "Django's own app loading fails first for a listed-but-broken app",
+    "checks.py:_clock_problem": "reported as snapadmin.E029 with the setting's value",
     "diagnostics/runtime.py:collect": "the Celery section reports enabled: False — that is the report",
     "extra_settings_admin.py:apply_unfold_styling": "Django's own app loading fails first for a listed-but-broken app",
     "scaffold/validate.py:validate_identifier_name": "find_spec raising is no evidence of a name conflict",
@@ -136,3 +141,141 @@ class TestTheDecision:
         import snapadmin.admin_gen as admin_gen_module
 
         assert admin_module.UNFOLD_INSTALLED is admin_gen_module.UNFOLD_INSTALLED is unfold_compat.detect_unfold()[0]
+
+
+#: A project whose user model subclasses SnapModel — the shape that used to import
+#: unfold.admin while ``get_user_model()`` could not answer yet.
+_PROJECT = """
+import sys, django
+from django.conf import settings
+
+settings.configure(
+    INSTALLED_APPS={apps!r},
+    AUTH_USER_MODEL="accounts.User",
+    DATABASES={{"default": {{"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}}},
+    ROOT_URLCONF="urls",
+    SECRET_KEY="x",
+    USE_TZ=True,
+)
+django.setup()
+
+from django.contrib import admin
+from django.urls import reverse
+from unfold.admin import ModelAdmin
+from snapadmin import admin_gen, models, unfold_compat
+from snapadmin.checks import check_unfold_theme
+from accounts.models import User, Note
+
+assert unfold_compat.detect_unfold() == (True, None), unfold_compat.detect_unfold()
+assert admin_gen.UNFOLD_INSTALLED and models.UNFOLD_INSTALLED
+assert issubclass(type(admin.site.get_model_admin(Note)), ModelAdmin)
+assert admin_gen.ModelAdmin is ModelAdmin
+assert not [m for m in check_unfold_theme(None) if m.id == "snapadmin.W032"]
+assert reverse("admin:accounts_note_changelist")
+assert admin.site.get_model_admin(Note).get_urls()
+"""
+
+_USER_MODELS = """
+from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
+from django.db import models
+from snapadmin import fields as snap_fields
+from snapadmin.models import SnapModel
+
+import sys
+
+assert "unfold.admin" not in sys.modules, "importing snapadmin.models reached unfold.admin"
+
+
+class Base(SnapModel):
+    class Meta:
+        abstract = True
+
+
+class User(AbstractBaseUser, Base):
+    username = models.CharField(max_length=30, unique=True)
+    USERNAME_FIELD = "username"
+    objects = BaseUserManager()
+    admin_enabled = False
+
+
+class Note(Base):
+    title = snap_fields.SnapCharField(max_length=30, show_in_form=True)
+"""
+
+_URLS = """
+from django.contrib import admin
+from django.urls import path
+from snapadmin.models import SnapModel
+
+SnapModel.register_all_admins()
+urlpatterns = [path("admin/", admin.site.urls)]
+"""
+
+_PROBE_ADMIN = """
+from snapadmin.models import SnapModel
+
+SnapModel.register_all_admins()
+"""
+
+_CONTRIB = ["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.admin"]
+
+
+@pytest.mark.parametrize(
+    "apps",
+    [
+        ["unfold", *_CONTRIB, "accounts", "snapadmin"],
+        ["unfold.apps.BasicAppConfig", *_CONTRIB, "snapadmin", "accounts"],
+        ["accounts", "snapadmin", "unfold", *_CONTRIB],
+    ],
+    ids=["package", "basic-config", "user-app-first"],
+)
+def test_a_user_model_importing_snapadmin_still_gets_the_theme(tmp_path, apps):
+    accounts = tmp_path / "accounts"
+    accounts.mkdir()
+    (accounts / "__init__.py").write_text("")
+    (accounts / "models.py").write_text(_USER_MODELS)
+    (accounts / "admin.py").write_text(_PROBE_ADMIN)
+    (tmp_path / "urls.py").write_text(_URLS)
+    (tmp_path / "probe.py").write_text(_PROJECT.format(apps=apps))
+    root = str(PACKAGE.parent)
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), root])}
+    environment.pop("DJANGO_SETTINGS_MODULE", None)
+
+    result = subprocess.run(
+        [sys.executable, "probe.py"], cwd=tmp_path, env=environment, capture_output=True, text=True
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "entry, expected",
+    [
+        ("unfold", True),
+        ("unfold.apps.BasicAppConfig", True),
+        ("unfold.apps.DefaultAppConfig", True),
+        ("unfold.contrib.filters", False),
+        ("django.contrib.admin", False),
+        ("no.such.AppConfig", False),
+    ],
+)
+def test_which_installed_apps_entries_mean_unfold(entry, expected):
+    assert unfold_compat._names_unfold(entry) is expected
+
+
+def test_the_lazy_theme_names_are_listed_and_unknown_ones_refused():
+    from snapadmin import admin_gen, models
+
+    assert {"UNFOLD_INSTALLED", "ModelAdmin", "TextFilter"} <= set(dir(admin_gen))
+    for module in (admin_gen, models):
+        with pytest.raises(AttributeError):
+            module.no_such_name
+
+
+def test_a_theme_name_is_resolved_on_first_access(monkeypatch):
+    from snapadmin import admin_gen
+
+    resolved = admin_gen.ModelAdmin
+    monkeypatch.delitem(vars(admin_gen), "ModelAdmin")
+
+    assert admin_gen.ModelAdmin is resolved

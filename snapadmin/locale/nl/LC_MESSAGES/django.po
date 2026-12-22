@@ -785,6 +785,14 @@ msgstr "Lokaal"
 msgid "No description provided."
 msgstr "Geen beschrijving opgegeven."
 
+#: models.py
+msgid "The storage backend is unavailable. The change was not saved."
+msgstr "De opslagbackend is niet beschikbaar. De wijziging is niet opgeslagen."
+
+#: models.py
+msgid "The storage backend is unavailable."
+msgstr "De opslagbackend is niet beschikbaar."
+
 #~ msgid "English"
 #~ msgstr "Engels"
 

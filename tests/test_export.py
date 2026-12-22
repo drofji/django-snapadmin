@@ -892,11 +892,13 @@ class TestConfig:
     def test_chunk_size_min_one(self):
         assert exporting.export_chunk_size() == 1
 
-    def test_export_dir_falls_back_to_media_root(self, tmp_path):
-        with override_settings(SNAPADMIN_EXPORT_DIR="", MEDIA_ROOT=str(tmp_path)):
+    def test_export_dir_defaults_under_base_dir_never_media_root(self, tmp_path):
+        with override_settings(
+            SNAPADMIN_EXPORT_DIR="", BASE_DIR=tmp_path, MEDIA_ROOT=str(tmp_path / "media")
+        ):
             path = exporting.export_dir()
-        assert path.endswith("snapadmin_exports")
-        assert os.path.isdir(path)
+        assert path == str(tmp_path / "snapadmin_exports")
+        assert os.stat(path).st_mode & 0o777 == 0o700
 
     def test_default_storage_is_local_filesystem(self):
         storage = exporting.get_export_storage()

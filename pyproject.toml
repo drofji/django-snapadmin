@@ -294,6 +294,12 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 
+# django-unfold ships py.typed since 0.113.0 and was Any before. The admin imports
+# it conditionally (Unfold or stock theme), so skip it: both give the same result.
+[[tool.mypy.overrides]]
+module = ["unfold", "unfold.*"]
+follow_imports = "skip"
+
 [tool.django-stubs]
 django_settings_module = "demo.core.settings_test"
 

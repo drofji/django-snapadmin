@@ -193,14 +193,6 @@ class TestBulkHelper:
             "query": {"ids": {"values": [1, 2, 3]}}
         }
 
-    def test_private_alias_still_works(self):
-        """``_delete_pks_from_es`` predates the public name; keep it working."""
-        es = MagicMock()
-        with override_settings(ELASTICSEARCH_ENABLED=True), \
-                patch.object(Product, "get_es_client", return_value=es):
-            assert Product._delete_pks_from_es([4]) is True
-        es.delete_by_query.assert_called_once()
-
     def test_suppressing_the_receiver_leaves_the_bulk_call_to_the_caller(self):
         """The public pairing: suppress the per-row net, delete, clear in bulk."""
         first, second = _product("Bulk A"), _product("Bulk B")

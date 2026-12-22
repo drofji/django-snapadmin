@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 from django.core.exceptions import FieldError
 from django.test import override_settings
 
+from snapadmin.es import SnapEsUnavailable
 from demo.apps.shop.models import Product, SearchLog
 
 
@@ -234,13 +235,13 @@ class TestEsFilterFallback:
         assert list(result) == []
         assert result._snap_search_backend == "elasticsearch"
 
-    def test_es_only_returns_empty_on_es_error(self):
+    def test_es_only_raises_on_es_error(self):
         es = MagicMock()
         es.search.side_effect = RuntimeError("es down")
         with override_settings(ELASTICSEARCH_ENABLED=True), \
                 patch.object(SearchLog, "get_es_client", return_value=es):
-            result = SearchLog.es_filter(results_count=1)
-        assert list(result) == []
+            with pytest.raises(SnapEsUnavailable):
+                SearchLog.es_filter(results_count=1)
 
     def test_db_fallback_fails_closed_on_non_column_field(self):
         # A mapped field with no backing DB column can't be translated to an

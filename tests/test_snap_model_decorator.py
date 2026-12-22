@@ -6,7 +6,8 @@ subclassing :class:`~snapadmin.models.SnapModel`, a project keeps its own model
 layer and opts in from the outside. What is pinned here is the whole bargain —
 both what a decorated plain model *gets* (registration, and every surface that
 reads its configuration through ``get_model_meta``) and, just as deliberately,
-what it does **not** get (the ES manager, ``purge_expired``, ``formatted_id``,
+what it does **not** get (the ES manager, ``purge_expired`` unless retention
+keywords ask for it, ``formatted_id``,
 the generated admin). The absences are asserted directly rather than left
 untested, because the docs promise them.
 
@@ -372,7 +373,7 @@ class TestHonestAbsences:
         assert not hasattr(Ledger, "es_reindex_all")
         assert not hasattr(Ledger, "_ensure_es_index_and_mapping")
 
-    def test_it_gets_no_retention_purge(self):
+    def test_it_gets_no_retention_purge_without_retention_keywords(self):
         Ledger = _make_plain_model()
 
         assert not hasattr(Ledger, "purge_expired")
@@ -636,18 +637,17 @@ class TestSnapPropertyOnADecoratedPlainModel:
 
         assert isinstance(Gadget.__dict__["line_total"], SnapFunctionField)
 
-    def test_it_computes_correctly_even_though_nothing_renders_it_yet(self):
-        """The computation is fully functional on this route already; only the
-        admin *surface* is missing, tracked separately as #RFC1g3."""
+    def test_it_computes_correctly_without_an_admin(self):
+        """The computation is fully functional with no admin opted into."""
         Gadget = _make_decorated_plain_gadget()
         field = Gadget.__dict__["line_total"]
         instance = Gadget(quantity=4, price=Decimal("1.25"))
 
         assert field.get_display_value(instance) == "5.00"
 
-    def test_it_has_no_generated_admin_to_display_it_on_yet(self):
-        """Matches TestHonestAbsences above: a decorated plain model has no
-        register_admin()/get_admin_fields() at all until #RFC1g3 ships."""
+    def test_it_gets_no_admin_methods(self):
+        """Matches TestHonestAbsences above: even the opt-in generated admin
+        attaches no register_admin()/get_admin_fields() to a plain model."""
         Gadget = _make_decorated_plain_gadget()
 
         assert not hasattr(Gadget, "register_admin")

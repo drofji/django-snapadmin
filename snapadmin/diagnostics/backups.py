@@ -28,6 +28,9 @@ def collect(*, verbose: bool) -> dict:
     state = _load_state(config)
     data["destinations"] = destinations
     data["last_run"] = {dest: state.get(dest) for dest in destinations}
+    if "ad_hoc" in state:
+        # Real backups that do not move the schedule (--ad-hoc).
+        data["last_ad_hoc"] = {dest: state["ad_hoc"].get(dest) for dest in destinations}
     data["encrypted"] = bool(config.age_recipients)
     if config.age_recipients:
         data["recipient_fingerprints"] = [fingerprint(r) for r in config.age_recipients]

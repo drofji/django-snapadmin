@@ -59,10 +59,14 @@ class TestTheOptionItself:
         finally:
             registry._REGISTRY[AuditLog] = original
 
-    def test_it_is_tracked_as_an_unexposed_snapmodel_attribute(self):
-        """Retention needs a shared purge attachment, not just a keyword (#RFC1g)."""
-        from snapadmin.models import _SNAP_MODEL_UNEXPOSED_ATTRIBUTES
-        assert "data_retention_date_field" in _SNAP_MODEL_UNEXPOSED_ATTRIBUTES
+    def test_it_is_exposed_as_a_decorator_keyword(self):
+        """Retention reaches plain models through ``@snap_model`` (#RFC1g row 2)."""
+        import inspect
+
+        from snapadmin.models import _SNAP_MODEL_UNEXPOSED_ATTRIBUTES, snap_model
+
+        assert "data_retention_date_field" not in _SNAP_MODEL_UNEXPOSED_ATTRIBUTES
+        assert "data_retention_date_field" in inspect.signature(snap_model).parameters
 
 
 @pytest.mark.django_db
@@ -199,13 +203,14 @@ class TestTheStartupCheckCountsIt:
         assert [w.id for w in found] == ["snapadmin.W012"]
 
     def test_nothing_configured_stays_quiet(self):
-        from demo.apps.shop.models import AuditLog, Showcase
-        from snapadmin import checks
+        from demo.apps.shop.models import AuditLog, LegacyStockLevel, Showcase
+        from snapadmin import checks, registry
         from snapadmin.models import SnapadminAuditLog
 
         with patch.object(AuditLog, "data_retention_days", None), \
              patch.object(AuditLog, "data_retention_date_field", None), \
              patch.object(Showcase, "data_retention_days", None), \
+             patch.dict(registry._REGISTRY[LegacyStockLevel], data_retention_days=None), \
              patch.object(SnapadminAuditLog, "data_retention_days", staticmethod(lambda: 0)), \
              override_settings(SNAPADMIN_EXPORT_RETENTION_DAYS=None, CELERY_BEAT_SCHEDULE={}):
             assert checks.check_retention_purge_scheduled(None) == []

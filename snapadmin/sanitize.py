@@ -15,11 +15,9 @@ Projects that need a different policy can set ``SNAPADMIN_HTML_SANITIZER`` to a
 dotted import path pointing at their own ``Callable[[str], str]``.
 
 ``nh3`` is imported lazily through :func:`_load_nh3` rather than at module load,
-even though it is currently a required core dependency (see ``pyproject.toml``)
-and this import cannot fail in a released install today. This is defense in
-depth ahead of a planned future release that moves ``nh3`` behind an optional
-extra (mirroring ``[wysiwyg]``/``[xlsx]``): once that happens, a missing ``nh3``
-must fail *closed* — a pointed :class:`~django.core.exceptions.ImproperlyConfigured`
+even though it is a required core dependency and stays one (the sanitizer must
+never be missing). Defense in depth: should it be absent anyway, the write or the
+render fails *closed* — a pointed :class:`~django.core.exceptions.ImproperlyConfigured`
 raised at the moment sanitization is attempted — instead of either crashing the
 whole module at Django startup or, worse, silently letting unsanitized HTML
 through. The ``SNAPADMIN_HTML_SANITIZER`` escape hatch never touches ``nh3`` at

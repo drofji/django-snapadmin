@@ -35,7 +35,7 @@ from snapadmin.exporting import (
     get_export_storage,
     xlsx_available,
 )
-from snapadmin.masking import get_masked_fields, user_can_view_pii
+from snapadmin.masking import _hidden_fields
 from snapadmin.models import APIToken, SnapExportJob
 from snapadmin.registry import is_registered
 from snapadmin.tenancy import ALL_TENANTS, get_current_tenant, is_tenant_scoped
@@ -146,7 +146,7 @@ def _validate_filter_shape(filters: object) -> dict[str, FilterValue]:
 def _validate_export_filters(
     model: type[django_models.Model],
     filters: dict[str, FilterValue],
-    masked_fields: frozenset[str] | set[str] = frozenset(),
+    hidden_fields: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """Reject any ``filters`` key that is not an allowlisted own-field + safe lookup.
 
@@ -154,12 +154,11 @@ def _validate_export_filters(
     used as a relation-traversal oracle: a caller authorized to export model A must not
     be able to reach fields on a related model B (``fk__field``, a reverse relation, a
     many-to-many, ...) that their ``view`` permission on A never covered, nor use an
-    arbitrary Django lookup as a resource-exhaustion vector. ``masked_fields`` (the
-    caller's ``SNAPADMIN_MASKED_FIELDS`` for this model, empty for a PII-privileged
-    caller) is rejected the same way — a masked field's rows are starred in the
-    export output, but ``job.total_rows`` would otherwise still leak a match/no-match
-    or exact count for it, an oracle the export output itself never gives a caller
-    without PII access.
+    arbitrary Django lookup as a resource-exhaustion vector. ``hidden_fields`` (see
+    ``snapadmin.masking._hidden_fields``: masked for a caller without PII access,
+    or read-guarded by ``api_field_permissions``) is rejected the same way —
+    ``job.total_rows`` would otherwise leak a match/no-match or exact count for a
+    value the caller may not read.
     """
     allowed = _allowed_filters_for_model(model)
     rejected: list[str] = []
@@ -169,7 +168,7 @@ def _validate_export_filters(
         if (
             field_name not in allowed
             or lookup not in allowed[field_name]
-            or field_name in masked_fields
+            or field_name in hidden_fields
         ):
             rejected.append(key)
     if rejected:
@@ -261,12 +260,7 @@ class ExportJobCreateSerializer(serializers.ModelSerializer):
 
         filters = attrs.get("filters") or {}
         if filters:
-            masked = (
-                set()
-                if user_can_view_pii(request.user)
-                else set(get_masked_fields(app_label, model_name))
-            )
-            _validate_export_filters(model, filters, masked)
+            _validate_export_filters(model, filters, _hidden_fields(request.user, model))
         return attrs
 
 

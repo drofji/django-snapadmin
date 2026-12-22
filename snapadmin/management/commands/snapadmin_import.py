@@ -139,8 +139,8 @@ class Command(BaseCommand):
     def _report(self, summary: _ImportSummary, report_path: str | None) -> None:
         """Print one run's outcome, and fail the command when the run did.
 
-        Branches on ``outcome`` — never on ``skipped``, which is ``True`` for an
-        unclaimed job and a row count otherwise (#EXT3e).
+        Branches on ``outcome``: only a claimed job's summary carries row counts
+        (#EXT3e).
         """
         if summary["outcome"] == "job_skipped":
             self.stdout.write(f"skipped ({summary['reason']})")
