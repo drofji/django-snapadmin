@@ -1,0 +1,186 @@
+"""
+snapadmin/api/schema.py
+
+The OpenAPI generator that lists every ``@snap_action`` as its own operation,
+for the caller who asks.
+
+The served views are in :mod:`snapadmin.api.schema_views`. A project with its
+own schema view, or one using ``manage.py spectacular``, points
+``SPECTACULAR_SETTINGS["DEFAULT_GENERATOR_CLASS"]`` at
+``snapadmin.api.schema.SnapSchemaGenerator``.
+
+Not imported by :mod:`snapadmin.api`: it imports the views, which need the apps.
+"""
+
+from types import SimpleNamespace
+from typing import Any
+
+from django.apps import apps
+from drf_spectacular.generators import SchemaGenerator
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+
+from snapadmin.api.views import (
+    _READ_ONLY_METHODS,
+    DynamicModelViewSet,
+    TokenModelPermission,
+    iter_snap_actions,
+    resolve_action_serializer,
+    snap_action_allowed,
+)
+from snapadmin.registry import is_registered
+
+_PATH_PLACEHOLDERS = ("{app_label}", "{model_name}", "{action_name}")
+
+
+def _registered_models() -> list[type]:
+    return [model for model in apps.get_models() if is_registered(model)]
+
+
+class SnapSchemaGenerator(SchemaGenerator):
+    """drf-spectacular's generator plus one operation per ``@snap_action``.
+
+    With a request, only the actions its caller may run are listed (an anonymous
+    reader sees none); without one (``manage.py spectacular``), all are. With
+    ``public=False`` a generic model operation stays only when the caller may use
+    it on at least one model, and ``app_label``/``model_name`` list those.
+    """
+
+    _request: Any = None
+
+    def parse(self, input_request, public):
+        self._request = input_request
+        return super().parse(input_request, public)
+
+    def has_view_permissions(self, path, method, view):
+        if not isinstance(view, DynamicModelViewSet):
+            return super().has_view_permissions(path, method, view)
+        if getattr(view, "_snap_concrete", False):
+            return True  # filtered for the caller when it was added
+        models = self._reachable_models(method, view.action)
+        if models:
+            self._narrow_parameters(
+                view,
+                {
+                    "app_label": sorted({model._meta.app_label for model in models}),
+                    "model_name": sorted({model._meta.object_name for model in models}),
+                },
+            )
+        return bool(models)
+
+    def _get_paths_and_endpoints(self):
+        endpoints = super()._get_paths_and_endpoints()
+        callbacks = {
+            (path_regex, method): callback for _path, path_regex, method, callback in self.endpoints
+        }
+        concrete = []
+        for path, path_regex, method, view in endpoints:
+            if isinstance(view, DynamicModelViewSet) and view.action == "dispatch_action":
+                callback = callbacks[path_regex, method]
+                concrete += self._action_endpoints(path, path_regex, method, callback)
+        return endpoints + concrete
+
+    def _action_endpoints(self, path, path_regex, method, callback):
+        """The concrete entries behind one generic dispatcher path and method."""
+        verb = method.lower()
+        detail = "<int:pk>" in path_regex
+        for model in _registered_models():
+            for spec in iter_snap_actions(model):
+                if spec.detail != detail or verb not in spec.methods:
+                    continue
+                if (
+                    verb
+                    not in self._model_view(model, "dispatch_action")._resolve_http_method_names()
+                ):
+                    continue
+                if self._request is not None and not self._may_run(model, spec):
+                    continue
+                concrete_path = path
+                for placeholder, value in zip(
+                    _PATH_PLACEHOLDERS,
+                    (model._meta.app_label, model._meta.object_name, spec.name),
+                    strict=True,
+                ):
+                    concrete_path = concrete_path.replace(placeholder, value)
+                view = self.create_view(callback, method)
+                view._snap_concrete = True
+                view.get_queryset = lambda model=model: SimpleNamespace(model=model)
+                self._set_schema_to_view(view, self._action_schema(model, spec, verb))
+                yield concrete_path, path_regex, method, view
+
+    def _action_schema(self, model, spec, verb):
+        meta = model._meta
+        operation_id = f"{meta.app_label}_{meta.model_name}_{spec.name}"
+        if len(spec.methods) > 1:
+            operation_id = f"{operation_id}_{verb}"
+        parameters = []
+        if spec.detail:
+            parameters.append(OpenApiParameter("id", OpenApiTypes.INT, OpenApiParameter.PATH))
+        request = None
+        if spec.input is not None:
+            serializer = resolve_action_serializer(spec.input)
+            if verb in _READ_ONLY_METHODS:
+                parameters.append(serializer)
+            else:
+                request = serializer
+
+        def holder():
+            """Carries the schema class that extend_schema builds."""
+
+        extend_schema(
+            operation_id=operation_id,
+            tags=[f"{meta.app_label}.{meta.object_name}"],
+            summary=spec.summary or None,
+            description=spec.description,
+            parameters=parameters,
+            request=request,
+            responses={200: resolve_action_serializer(spec.output) or OpenApiTypes.OBJECT},
+        )(holder)
+        return holder.kwargs["schema"]()
+
+    def _model_view(self, model, action):
+        view = DynamicModelViewSet()
+        view.action = action
+        view.kwargs = {"app_label": model._meta.app_label, "model_name": model._meta.object_name}
+        return view
+
+    def _may_run(self, model, spec) -> bool:
+        return snap_action_allowed(self._request.user, self._request.auth, model, spec)
+
+    def _reachable_models(self, method, action) -> list[type]:
+        """The models whose ``action`` the caller may call with ``method``."""
+        request = self._request
+        if request is None or not request.user.is_authenticated:
+            return []
+        verb = method.lower()
+        reachable = []
+        for model in _registered_models():
+            view = self._model_view(model, action)
+            if verb not in view._resolve_http_method_names():
+                continue
+            if action == "dispatch_action":
+                allowed = any(
+                    verb in spec.methods and self._may_run(model, spec)
+                    for spec in iter_snap_actions(model)
+                )
+            else:
+                allowed = TokenModelPermission().has_permission(request, view)
+            if allowed:
+                reachable.append(model)
+        return reachable
+
+    def _narrow_parameters(self, view, enums) -> None:
+        """Give ``view``'s path parameters an ``enum``."""
+
+        class Narrowed(view.schema.__class__):
+            def get_operation(self, *args, **kwargs):
+                operation = super().get_operation(*args, **kwargs)
+                for parameter in (operation or {}).get("parameters", []):
+                    if parameter["in"] == "path" and parameter["name"] in enums:
+                        parameter["schema"] = {
+                            **parameter["schema"],
+                            "enum": enums[parameter["name"]],
+                        }
+                return operation
+
+        self._set_schema_to_view(view, Narrowed())

@@ -3339,7 +3339,46 @@ def check_export_dir_exposed(app_configs, **kwargs) -> list[CheckMessage]:
     return []
 
 
+def check_api_throttle_classes(app_configs, **kwargs):
+    """``snapadmin.E037``: an entry of ``SNAPADMIN_API_THROTTLE_CLASSES`` cannot throttle."""
+    configured = get_setting("SNAPADMIN_API_THROTTLE_CLASSES", None) or []
+    if not configured:
+        return []
+    try:
+        from rest_framework.throttling import BaseThrottle
+
+        from snapadmin.api.throttling import SnapLimitThrottle
+    except ImportError:  # no REST framework: nothing serves the API
+        return []
+
+    def problem(entry: object) -> str:
+        try:
+            throttle = import_string(entry) if isinstance(entry, str) else entry
+        except ImportError as exc:
+            return f"cannot be imported: {exc}"
+        if not (isinstance(throttle, type) and issubclass(throttle, BaseThrottle)):
+            return "is not a BaseThrottle subclass"
+        if (
+            issubclass(throttle, SnapLimitThrottle)
+            and throttle.windows is None
+            and throttle.limit_windows is SnapLimitThrottle.limit_windows
+        ):
+            return "sets no windows and does not override limit_windows()"
+        return ""
+
+    if not isinstance(configured, (list, tuple)):
+        found = [f"SNAPADMIN_API_THROTTLE_CLASSES must be a list, not {configured!r}."]
+    else:
+        found = [
+            f"SNAPADMIN_API_THROTTLE_CLASSES entry {entry!r} {reason}."
+            for entry in configured
+            if (reason := problem(entry))
+        ]
+    return [Error(message, id="snapadmin.E037") for message in found]
+
+
 ALL_CHECKS = [
+    check_api_throttle_classes,
     check_analytics_db_alias,
     check_masked_fields,
     check_masking_rules,

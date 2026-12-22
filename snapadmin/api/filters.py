@@ -21,7 +21,6 @@ gets exactly the refusal a non-existent field gets, so it is no oracle either.
 """
 
 import django_filters
-from django.core.exceptions import FieldDoesNotExist
 from django.db import connections, models as django_models
 from django.db.models import Q, QuerySet
 from django.utils.module_loading import import_string
@@ -32,9 +31,10 @@ from rest_framework.filters import BaseFilterBackend, OrderingFilter, SearchFilt
 from rest_framework.settings import api_settings
 
 from snapadmin.conf import get_setting
+from snapadmin.es.query import _es_hidden_mapping_keys
+from snapadmin.es.query import _es_key_hidden as _es_key_hidden  # moved, same name here
 from snapadmin.masking import (
     _hidden_fields as _hidden_filter_fields,
-    _search_path_hidden,
     _visible_search_fields,
 )
 from snapadmin.registry import get_model_meta
@@ -104,25 +104,6 @@ def _allowed_query_params(action: str | None) -> set[str]:
     return allowed
 
 
-def _es_key_hidden(user, model_class, key: str, hides_something: bool) -> bool:
-    """Whether the Elasticsearch mapping key ``key`` may carry a value hidden from ``user``.
-
-    A key need not be a model field: it can be a property or computed column, a
-    dotted path, or a name such as ``email_suggest``. What such a key holds cannot
-    be read off the code, so it counts as hidden whenever the caller has anything
-    hidden at all (``hides_something``).
-    """
-    path = key.replace(".", "__")
-    try:
-        field = model_class._meta.get_field(path.split("__")[0])
-    except FieldDoesNotExist:
-        return hides_something
-    names = {field.name, getattr(field, "attname", field.name)}
-    return bool(names & _hidden_filter_fields(user, model_class)) or _search_path_hidden(
-        user, model_class, path
-    )
-
-
 def _es_search_allowlist(user, model_class) -> tuple[str, ...] | None:
     """The fields an Elasticsearch-routed search may match for ``user``.
 
@@ -135,24 +116,7 @@ def _es_search_allowlist(user, model_class) -> tuple[str, ...] | None:
     database_fields = model_class._es_fallback_search_fields()
     candidates = [name for name in dict.fromkeys([*es_fields, *database_fields]) if name != "*"]
 
-    # A computed key can read a related object, so a hidden field one relation
-    # away counts too.
-    related = {
-        field.related_model
-        for field in model_class._meta.get_fields()
-        if field.is_relation and field.related_model is not None
-    }
-    hides_something = any(_hidden_filter_fields(user, model) for model in {model_class, *related})
-
-    mapping = model_class.get_es_mapping() or {}
-    hidden_keys = {
-        name for name in mapping if _es_key_hidden(user, model_class, name, hides_something)
-    }
-    # ``copy_to`` moves a hidden value into another key.
-    for name in list(hidden_keys):
-        options = mapping[name]
-        targets = options.get("copy_to", ()) if isinstance(options, dict) else ()
-        hidden_keys.update([targets] if isinstance(targets, str) else targets)
+    hidden_keys, hides_something = _es_hidden_mapping_keys(user, model_class)
 
     visible = tuple(
         name

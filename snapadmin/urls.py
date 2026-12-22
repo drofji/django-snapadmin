@@ -211,11 +211,9 @@ if REST_API_ENABLED:
 
 if SWAGGER_ENABLED:
     try:
-        from drf_spectacular.views import (
-            SpectacularAPIView,
-            SpectacularSwaggerView,
-            SpectacularRedocView,
-        )
+        from drf_spectacular.views import SpectacularRedocView
+
+        from snapadmin.api.schema_views import SnapSchemaView, SnapSwaggerView
     except ImportError as exc:
         raise _missing_dependency(
             "The OpenAPI schema and docs", "SNAPADMIN_SWAGGER_ENABLED", REST_EXTRA, exc
@@ -223,8 +221,8 @@ if SWAGGER_ENABLED:
 
     urlpatterns += [
         # OpenAPI schema & interactive docs
-        path("schema/", SpectacularAPIView.as_view(), name="api-schema"),
-        path("docs/", SpectacularSwaggerView.as_view(url_name="api-schema"), name="swagger-ui"),
+        path("schema/", SnapSchemaView.as_view(), name="api-schema"),
+        path("docs/", SnapSwaggerView.as_view(url_name="api-schema"), name="swagger-ui"),
         path("redoc/", SpectacularRedocView.as_view(url_name="api-schema"), name="redoc"),
     ]
 

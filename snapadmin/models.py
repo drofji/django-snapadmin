@@ -47,6 +47,7 @@ from snapadmin.admin_gen import AdminGenMixin
 from snapadmin.admin_gen import _wysiwyg_widget as _wysiwyg_widget  # re-export, see above
 from snapadmin.conf import get_setting
 from snapadmin.es import EsManager, EsStorageMode, SnapEsUnavailable
+from snapadmin.es import SnapEsBulkError as SnapEsBulkError  # re-export
 from snapadmin.es import EsQuerySet as EsQuerySet  # re-export
 from snapadmin.es.mirror import EsMirrorMixin as EsMirrorMixin
 
@@ -64,6 +65,7 @@ from snapadmin.es.mirror import (
     _forget_es_state_on_setting_change as _forget_es_state_on_setting_change,
 )
 from snapadmin.es.mirror import suppress_es_delete_receiver as suppress_es_delete_receiver
+from snapadmin.es.references import connect_es_reference_receivers
 
 # Re-exported: callers import these from snapadmin.models (a public path).
 from snapadmin.fields import DjangoFieldAttributeEnum as DjangoFieldAttributeEnum
@@ -1564,6 +1566,7 @@ def connect_es_delete_receivers() -> None:
             sender=model,
             dispatch_uid=_ES_DELETE_DISPATCH_UID,
         )
+    connect_es_reference_receivers()
 
 
 # ===========================================================================

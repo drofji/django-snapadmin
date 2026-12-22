@@ -51,6 +51,15 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
   reads the alert body from `text`.
 
 ### Added
+- `ES_ONLY`: `bulk_upsert()` (with `SnapEsBulkError` for a partial failure) and `es_mget()`.
+- `query=` on `es_filter()`, `es_count()`, `es_scan()`: allowlisted ranges, prefixes, negation; no database
+  fallback; `snapadmin.es.query.guard_es_query()` for user input.
+- `index_pks_in_es()` for `bulk_create` / `bulk_update` / `QuerySet.update`.
+- Throttles per token, tenant or scope: `SnapLimitThrottle` and `SNAPADMIN_API_THROTTLE_CLASSES`
+  (default `[]`), check `snapadmin.E037`.
+- `@snap_action(input=, output=, summary=, description=, scope=)`: input validation and one OpenAPI
+  operation per action, listed only for callers who may run it; `SNAPADMIN_SCHEMA_PER_CALLER`
+  (default `False`).
 - Import: `.xlsx` files (`--sheet`), `--decimal-comma`, and a `find_existing(model, row)` duplicate hook
   (`--find-existing`). New `start_import` / `run_import_job` parameters are optional.
 - `encrypt_value` / `decrypt_value` and `Keyset.from_secret` for encrypting values outside model columns.
@@ -87,6 +96,8 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 - `snapadmin_redact_history` cleans old admin history (dry run by default).
 
 ### Changed
+- `/schema/` also authenticates like the API and is `Cache-Control: private`; an invalid token sent
+  to it may now be refused.
 - CSV import detects the delimiter from the header line (comma, semicolon, tab, pipe; comma wins), honours
   `sep=` and reads UTF-16 with BOM. A comma-less header containing `;`, tab or `|` is now split.
 - Slack alerts are coloured by severity and escape `&`, `<`, `>` (see *Breaking*).
@@ -112,6 +123,7 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 - Opt-in failed-login limits.
 
 ### Fixed
+- Mirrored documents kept a foreign key changed by `on_delete=SET_NULL` / `SET_DEFAULT` / `SET(...)`.
 - The dashboard and health-check pings ignored `ELASTICSEARCH_KWARGS` and the client factory, so a
   secured cluster showed as offline.
 - Unfold is recognised from any `AppConfig` path, and a user model importing SnapAdmin keeps the theme.

@@ -97,6 +97,9 @@ receive the alert.
 `SearchLog` has no database copy: when Elasticsearch fails, saving or deleting one
 shows an error in the admin and answers 503 over REST, and `SearchLog.es_count()` /
 `es_aggregate()` raise `SnapEsUnavailable` instead of reporting zero.
+`seed_demo` writes its rows in one request with `SearchLog.bulk_upsert()`. In a shell, try
+`SearchLog.es_filter(query={"range": {"results_count": {"gte": 50}}})` and `SearchLog.es_mget(pks)`.
+`Product.category` is `SET_NULL`: deleting a category re-indexes its products after the commit.
 
 With Elasticsearch running, the demo's `Product` (DUAL) and `SearchLog` (ES_ONLY)
 models exercise the resumable bulk reindex — run it against the seeded data to
@@ -227,6 +230,22 @@ Every Snap field in the demo states its nullability (`required`, `null` or `blan
 `manage.py check` reports no `snapadmin.I003`; the Showcase change form shows a computed column's
 `help_text`. The demo has no tenant model (`Order.tenant_id` is a plain string), so
 `SNAPADMIN_TENANT_MODEL` stays unset.
+
+## API actions, OpenAPI and throttles
+
+`Order.recalculate_total` and `Order.apply_discount` (`demo/apps/shop/models.py`, serializers in
+`serializers.py`) are `@snap_action`s with `input`, `output` and, for the discount, the token scope
+`orders:discount` (the seeded "Demo Token" holds it; an existing token keeps its scopes). Open
+`/api/docs/`, *Authorize* with `Token <key>` under `snapadminToken`, and the actions appear:
+
+```bash
+curl -X POST -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+     -d '{"percent": "10"}' http://localhost:8000/api/models/demo/Order/1/apply_discount/
+```
+
+`demo/core/throttles.py` holds a per-tenant and a per-scope `SnapLimitThrottle`, enabled through
+`SNAPADMIN_API_THROTTLE_CLASSES` with generous limits. `SNAPADMIN_SCHEMA_PER_CALLER=True` narrows
+the whole OpenAPI schema to the caller.
 
 ## Security controls on display
 

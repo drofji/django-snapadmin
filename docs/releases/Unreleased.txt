@@ -92,6 +92,28 @@ Breaking
 Added
 -----
 
+* **``ES_ONLY`` bulk writes and multi-get.** ``bulk_upsert(objects, chunk_size=500, refresh=False)`` stores
+  many objects in bulk (own ``pk`` replaces, none creates; a partial failure raises
+  ``snapadmin.es.SnapEsBulkError`` with ``stored`` and ``failed``), and ``es_mget(pks)`` returns
+  ``{pk: object}``. Both respect tenant scoping.
+
+* **``query=`` on ``es_filter()``, ``es_count()`` and ``es_scan()``** for ranges, prefixes and negation: an
+  allowlisted part of the query DSL, with no database fallback and for application code only.
+  ``snapadmin.es.query.guard_es_query()`` checks a query built from user input. A non-mapping
+  ``query=`` is still a term on a field named ``query``.
+
+* **``index_pks_in_es(pks, using=None, chunk_size=500)``** writes the documents of rows changed by
+  ``bulk_create``, ``bulk_update`` or ``QuerySet.update``.
+
+* **Throttles per token, tenant or scope.** ``snapadmin.api.throttling.SnapLimitThrottle`` with
+  ``limit_key()`` and ``limit_windows()``, added to the API endpoints through
+  ``SNAPADMIN_API_THROTTLE_CLASSES`` (default ``[]``). A bad entry is ``snapadmin.E037``.
+
+* **``@snap_action`` in OpenAPI.** New keywords ``input``, ``output``, ``summary``, ``description`` and
+  ``scope``; ``input`` also validates the request (``400``, result in ``request.snap_input``). Every
+  action is its own operation, listed only for callers who may run it. ``SNAPADMIN_SCHEMA_PER_CALLER``
+  (default ``False``) narrows the whole schema to the caller.
+
 * **XLSX import.** ``snapadmin_import`` and ``start_import()`` read ``.xlsx`` files (``[xlsx]`` extra),
   with ``--sheet`` for a workbook with several sheets. Error cells and formulas without a stored result
   are refused instead of being imported as text or blanks. Run ``migrate`` (``snapadmin.0010``).
@@ -209,12 +231,19 @@ Added
 Changed
 -------
 
+* ``/schema/`` also authenticates with the API's authentication classes and answers
+  ``Cache-Control: private``: an invalid token sent to it may now get ``401``/``403``.
+
 * **CSV import detects the delimiter** from the header line (comma, semicolon, tab, pipe; comma wins),
   honours Excel's ``sep=`` line and reads UTF-16 with BOM. A comma-less header containing ``;``, tab or ``|``
   is now split; before it was one column.
 
 Fixed
 -----
+
+* **Elasticsearch documents kept a foreign key that ``SET_NULL``, ``SET_DEFAULT`` or ``SET(...)`` had
+  changed.** Mirrored rows are now re-indexed after the commit. Documents already stale are repaired by the
+  next save or ``manage.py snapadmin_reindex``.
 
 * **A secured cluster showed as offline** on the dashboard and in the health check: both pings ignored
   ``ELASTICSEARCH_KWARGS`` (the credentials) and ``SNAPADMIN_ES_CLIENT_FACTORY``. They use both now.

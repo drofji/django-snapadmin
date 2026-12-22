@@ -312,11 +312,11 @@ def test_search_method_signatures():
 
     assert _params(SnapModel.es_search) == ["query_string", "limit", "fields"]
     assert _params(SnapModel.snap_search) == ["query_string", "limit", "fields"]
-    assert _params(SnapModel.es_filter) == ["query_string", "limit", "db_fallback", "terms"]
+    assert _params(SnapModel.es_filter) == ["query_string", "limit", "db_fallback", "query", "terms"]
     assert _params(SnapModel.es_aggregate) == ["fields", "size", "query_string", "db_fallback", "terms"]
-    assert _params(SnapModel.es_count) == ["query_string", "db_fallback", "terms"]
+    assert _params(SnapModel.es_count) == ["query_string", "db_fallback", "query", "terms"]
     assert _params(SnapModel.es_scan) == [
-        "query_string", "page_size", "db_fallback", "source", "limit", "terms",
+        "query_string", "page_size", "db_fallback", "source", "limit", "query", "terms",
     ]
     assert _params(SnapModel.es_reindex_all) == ["chunk_size"]
     assert _params(SnapModel.es_reindex_only_fields) == []

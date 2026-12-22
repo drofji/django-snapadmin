@@ -25,6 +25,19 @@ class SnapEsUnavailable(Exception):
     """
 
 
+class SnapEsBulkError(SnapEsUnavailable):
+    """Some documents of a bulk write were not stored.
+
+    ``stored`` is how many were; ``failed`` lists ``(pk, error type)`` for the
+    rest. The cluster's reason text is left out: it can quote the values.
+    """
+
+    def __init__(self, message: str, *, stored: int, failed: list[tuple]) -> None:
+        super().__init__(message)
+        self.stored = stored
+        self.failed = failed
+
+
 def is_not_found(exc: BaseException | None) -> bool:
     """Whether ``exc`` is the client's 404, from either backend — without importing
     a client: both are optional extras (``[elasticsearch]``, ``[opensearch]``)."""

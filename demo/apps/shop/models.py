@@ -133,6 +133,11 @@ class Product(snap_models.SnapModel):
     # _count API — unlike len(es_filter(...)) it is not capped at
     # SNAPADMIN_ES_SEARCH_LIMIT, so it stays exact past the 10k window:
     #   Product.es_count(available=True)  # e.g. 4217, however large
+    # query= adds ranges, prefixes and negation (no database fallback, application code only):
+    #   Product.es_filter(query={"range": {"price": {"lt": 100}}})
+    # Product.es_mget(pks) reads many rows; after bulk_create()/QuerySet.update(), which are
+    # not mirrored, write the documents with Product.index_pks_in_es(pks).
+    # category is SET_NULL: deleting a Category re-indexes its products after the commit.
     # When ES is down, DUAL models fall back to a DB count(); ES_ONLY returns 0.
     #
     # db_fallback=False opts OUT of that silent DB fallback on any of the four
@@ -303,11 +308,30 @@ class Order(snap_models.SnapModel):
         structlog.get_logger(__name__).info("demo_cross_tenant_job", model="Order", purpose=purpose)
         return super().snap_background_context(purpose)
 
-    @snap_action()
+    @snap_action(
+        output="demo.apps.shop.serializers.OrderTotalSerializer",
+        summary="Recalculate the order total from its items",
+    )
     def recalculate_total(self, request):
         self.total = sum(
             (item.quantity * item.price for item in self.items.all()),
             Decimal("0"),
+        )
+        self.save(update_fields=["total"])
+        return {"total": str(self.total)}
+
+    # input= validates the body before the function runs; scope= additionally
+    # requires an API token to hold "orders:discount".
+    @snap_action(
+        input="demo.apps.shop.serializers.OrderDiscountSerializer",
+        output="demo.apps.shop.serializers.OrderTotalSerializer",
+        summary="Apply a percentage discount to the order total",
+        scope="orders:discount",
+    )
+    def apply_discount(self, request):
+        percent = request.snap_input["percent"]
+        self.total = ((self.total or Decimal("0")) * (100 - percent) / 100).quantize(
+            Decimal("0.01")
         )
         self.save(update_fields=["total"])
         return {"total": str(self.total)}
@@ -339,7 +363,10 @@ class SearchLog(snap_models.SnapModel):
     # two Snap*Fields and the snap_field()-wrapped one above).
     user_agent = django_models.CharField(max_length=255, blank=True, default="")
 
-    # ES_ONLY → managed=False, no migration; data is written only to the ES index
+    # ES_ONLY → managed=False, no migration; data is written only to the ES index.
+    # Many at once: SearchLog.bulk_upsert([...]) (see seed_demo), read back with
+    # SearchLog.es_mget(pks), narrow with SearchLog.es_filter(query={"range": {...}}).
+    # SearchLog.es_filter(query="laptop") stays a term on the field "query".
     es_storage_mode = snap_models.EsStorageMode.ES_ONLY
     # es_auto_mapping = True → the index mapping is derived from the model fields
     # automatically: query → text + .raw keyword subfield, results_count → long,

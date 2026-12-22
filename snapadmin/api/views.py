@@ -7,6 +7,7 @@ SnapAdmin REST API views.
 import json
 from dataclasses import dataclass
 from itertools import chain, islice
+from typing import Any
 
 from django.apps import apps
 from django.conf import settings
@@ -20,12 +21,17 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.filters import BaseFilterBackend, OrderingFilter
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import BaseSerializer
 from rest_framework.settings import api_settings
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
 
-from snapadmin.api.authentication import SnapAPIAuthMixin, token_has_permission
+from snapadmin.api.authentication import (
+    SnapAPIAuthMixin,
+    token_has_permission,
+    token_has_scope,
+)
 from snapadmin.conf import _resolve_throttle_rate, get_setting
 from snapadmin.db import route_read
 from snapadmin.api.filters import (
@@ -231,7 +237,7 @@ class TokenModelPermission(permissions.BasePermission):
             # A @snap_action's own permission — view/change_<model> derived
             # from its declared methods, or an explicit override — is checked
             # precisely, per action, inside dispatch_action() itself
-            # (DynamicModelViewSet._snap_action_permission_granted). Resolving
+            # (snap_action_allowed). Resolving
             # the same verb here too would duplicate that logic and could
             # drift out of sync with what the action actually declares; this
             # outer gate only confirms a token's allowed_models scope covers
@@ -408,6 +414,53 @@ class SnapActionSpec:
     methods: frozenset[str]
     permission: str | None
     func: object  # the undecorated function: func(instance_or_model_class, request)
+    input: "type | str | None" = None  # serializer (or dotted path) validating the request
+    output: "type | str | None" = None  # serializer (or dotted path) describing the answer
+    summary: str = ""
+    description: str = ""
+    scope: str | None = None  # APIToken scope an API-token caller must hold
+
+
+def _check_serializer_argument(name: str, value: object) -> None:
+    if value is None or isinstance(value, str):
+        return
+    if not (isinstance(value, type) and issubclass(value, BaseSerializer)):
+        raise TypeError(
+            f"snap_action({name}=...) takes a DRF serializer class or its dotted path, "
+            f"not {value!r}."
+        )
+
+
+def resolve_action_serializer(value: "type | str | None") -> "type | None":
+    """The serializer class behind a ``@snap_action`` ``input=``/``output=``."""
+    if not isinstance(value, str):
+        return value
+    resolved = import_string(value)
+    _check_serializer_argument("input/output", resolved)
+    return resolved
+
+
+def snap_action_allowed(user, token, model: Any, spec: SnapActionSpec) -> bool:
+    """Whether this caller may run ``spec`` of ``model``.
+
+    One rule for the dispatcher and the OpenAPI schema: an active user, a token's
+    ``allowed_models`` covering the model, the action's permission (its own, or
+    ``view_``/``change_<model>`` derived from its methods) and, for a token caller,
+    the action's ``scope``.
+    """
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
+        return False
+    app_label = model._meta.app_label
+    if isinstance(token, APIToken):
+        if not token.can_access_model(app_label, model.__name__):
+            return False
+        if spec.scope and not token_has_scope(token, spec.scope):
+            return False
+    codename = spec.permission
+    if not codename:
+        verb = "view" if spec.methods <= _READ_ONLY_METHODS else "change"
+        codename = f"{app_label}.{verb}_{model._meta.model_name}"
+    return bool(user.has_perm(codename))
 
 
 def snap_action(
@@ -415,6 +468,11 @@ def snap_action(
     detail: bool = True,
     methods: "list[str] | tuple[str, ...]" = ("post",),
     permission: str | None = None,
+    input: "type | str | None" = None,
+    output: "type | str | None" = None,
+    summary: str = "",
+    description: str = "",
+    scope: str | None = None,
 ):
     """Turn a model method into a user-defined REST action (#RFC1h).
 
@@ -479,7 +537,19 @@ def snap_action(
         triggered by the client).
     :param permission: An explicit ``"app_label.codename"`` override for the
         default permission derived from ``methods``.
+    :param input: A DRF serializer class (or its dotted path) validating the
+        request before the function runs: ``request.data``, or the query string
+        for ``GET``/``HEAD``/``OPTIONS``. Bad input is a ``400``; the function
+        reads the result from ``request.snap_input``.
+    :param output: A serializer class (or dotted path) describing the answer in
+        the OpenAPI schema. Documentation only; the answer is not checked.
+    :param summary: Short title in the OpenAPI schema.
+    :param description: Longer text in the OpenAPI schema.
+    :param scope: An ``APIToken`` caller must hold this scope as well (a token
+        with no scopes is refused). Other callers are checked by permission only.
     """
+    _check_serializer_argument("input", input)
+    _check_serializer_argument("output", output)
     resolved_methods = frozenset(m.lower() for m in methods)
     if not resolved_methods:
         raise ValueError("snap_action() needs at least one HTTP method.")
@@ -491,6 +561,11 @@ def snap_action(
             methods=resolved_methods,
             permission=permission,
             func=func,
+            input=input,
+            output=output,
+            summary=summary,
+            description=description,
+            scope=scope,
         )
         return func
 
@@ -726,29 +801,6 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
             raise ValidationError({field: f"{field!r} cannot be changed."})
         serializer.save()
 
-    def _snap_action_permission_granted(self, model_class, spec: SnapActionSpec) -> bool:
-        """Whether the current request may call this ``@snap_action`` (#RFC1h answer a).
-
-        ``spec.permission`` if given, else derived from ``spec.methods``:
-        ``view_<model>`` when every declared method is safe
-        (GET/HEAD/OPTIONS), ``change_<model>`` otherwise. ``has_perm()``
-        already grants a superuser everything, so no separate bypass is
-        needed. **No token-scope re-check here**: for ``dispatch_action``,
-        :meth:`TokenModelPermission.has_permission` already confirms an
-        ``APIToken`` caller's ``allowed_models`` scope covers the model
-        before this method is ever reached — duplicating it here would be
-        unreachable, same reasoning as ``dispatch_action`` not re-checking
-        ``api_read_only``.
-        """
-        app_label = model_class._meta.app_label
-        model_name = model_class._meta.model_name
-        if spec.permission:
-            codename = spec.permission
-        else:
-            verb = "view" if spec.methods <= _READ_ONLY_METHODS else "change"
-            codename = f"{app_label}.{verb}_{model_name}"
-        return bool(self.request.user.has_perm(codename))
-
     @extend_schema(
         summary="Dispatch a user-defined @snap_action",
         description=(
@@ -791,10 +843,17 @@ class DynamicModelViewSet(SnapAPIAuthMixin, viewsets.ModelViewSet):
         # api_read_only=True never reaches this line for a write verb; adding
         # a second copy of that check here would be unreachable dead code,
         # not defence in depth.
-        if not self._snap_action_permission_granted(model_class, spec):
+        if not snap_action_allowed(request.user, request.auth, model_class, spec):
             return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
 
         subject = self.get_object() if spec.detail else model_class
+        if spec.input is not None:
+            serializer = resolve_action_serializer(spec.input)(
+                data=request.query_params if method in _READ_ONLY_METHODS else request.data,
+                context={"request": request, "view": self},
+            )
+            serializer.is_valid(raise_exception=True)
+            request.snap_input = serializer.validated_data
         try:
             result = spec.func(subject, request)
         except SnapActionError as exc:
@@ -1332,6 +1391,8 @@ class ModelSchemaView(SnapAPIAuthMixin, APIView):
                             "name": spec.name,
                             "detail": spec.detail,
                             "methods": sorted(spec.methods),
+                            "summary": spec.summary,
+                            "scope": spec.scope,
                             "url": request.build_absolute_uri(
                                 f"/api/models/{app_label}/{model_name}/{{pk}}/{spec.name}/"
                                 if spec.detail

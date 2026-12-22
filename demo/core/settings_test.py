@@ -127,6 +127,7 @@ REST_FRAMEWORK.pop("DEFAULT_THROTTLE_CLASSES", None)
 REST_FRAMEWORK.pop("DEFAULT_THROTTLE_RATES", None)
 SNAPADMIN_THROTTLE_ANON = None
 SNAPADMIN_THROTTLE_USER = None
+SNAPADMIN_API_THROTTLE_CLASSES = []
 
 # ── extra_settings: seed no managed rows in the test DB ──────────────────────
 # The demo bridges a curated set of SNAPADMIN_* settings through

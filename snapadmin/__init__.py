@@ -74,7 +74,8 @@ Declaring models
         ``snapadmin.models`` (#SIMPL1f) for size, and re-exported from there
         unchanged: ``from snapadmin.models import EsManager`` keeps working, and
         this is the module to read when working on the ES integration itself.
-        ``snapadmin.es.mirror`` holds ``EsMirrorMixin`` and the process-wide ES state;
+        ``snapadmin.es.query`` holds ``compile_es_query``/``guard_es_query`` for the
+        ``query=`` argument. ``snapadmin.es.mirror`` holds ``EsMirrorMixin`` and the process-wide ES state;
         ``snapadmin.es.backend`` is the only module that imports a search client
         (Elasticsearch or OpenSearch, ``SNAPADMIN_SEARCH_BACKEND``).
     ``snapadmin.retention``
@@ -163,6 +164,12 @@ APIs
         after an upstream 429. No opinion about what ``key`` means, so it
         guards an inbound endpoint and an outbound client call alike. ``release``
         and ``reset`` undo counting from another process.
+    ``snapadmin.api.throttling`` · ``snapadmin.api.schema``
+        ``SnapLimitThrottle`` (keys per token, tenant or scope; added with
+        ``SNAPADMIN_API_THROTTLE_CLASSES``) and ``SnapSchemaGenerator``, which
+        lists each ``@snap_action`` in OpenAPI for the callers who may run it
+        (views in ``api.schema_views``).
+
     ``snapadmin.api.exports`` · ``snapadmin.exporting``
         Async row exports; pluggable sources via ``SNAPADMIN_EXPORT_SOURCES``.
     ``snapadmin.importing``

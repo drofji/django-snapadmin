@@ -1321,14 +1321,16 @@ class TestSnapActionReadOnlyConflict:
         from demo.apps.shop.models import Order
         with patch.object(Order, "api_read_only", True):
             result = checks.check_snap_action_read_only_conflict(None)
-        assert [e.id for e in result] == ["snapadmin.E008"]
+        # One error per POST action of Order.
+        assert [e.id for e in result] == ["snapadmin.E008"] * 2
         assert "recalculate_total" in result[0].msg
+        assert "apply_discount" in result[1].msg
 
     def test_api_http_method_names_without_post_errors(self):
         from demo.apps.shop.models import Order
         with patch.object(Order, "api_http_method_names", ["get"]):
             result = checks.check_snap_action_read_only_conflict(None)
-        assert [e.id for e in result] == ["snapadmin.E008"]
+        assert [e.id for e in result] == ["snapadmin.E008"] * 2
 
     def test_api_http_method_names_including_post_is_clean(self):
         from demo.apps.shop.models import Order

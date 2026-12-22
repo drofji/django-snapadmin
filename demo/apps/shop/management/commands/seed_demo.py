@@ -308,9 +308,9 @@ class Command(BaseCommand):
         for i in range(count):
             query = random.choice(queries)
             count_res = random.randint(0, 100)
-            log = SearchLog(query=query, results_count=count_res)
-            log.save()
-            logs.append(log)
+            logs.append(SearchLog(query=query, results_count=count_res))
+        # One bulk request; stores nothing while Elasticsearch is off, as save() does.
+        SearchLog.bulk_upsert(logs)
         return logs
 
     def _seed_orders(self, customers: list, products: list, count: int) -> list:
@@ -387,7 +387,8 @@ class Command(BaseCommand):
         token, created = APIToken.objects.get_or_create(
             user=user,
             token_name="Demo Token",
-            defaults={"allowed_models": []},
+            # The scope Order.apply_discount asks of a token.
+            defaults={"allowed_models": [], "allowed_scopes": ["orders:discount"]},
         )
         if created:
             self.stdout.write("   Demo API token created.")

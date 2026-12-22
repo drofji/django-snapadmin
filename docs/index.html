@@ -1828,7 +1828,7 @@ for pk in Product.es_scan(available=True, db_fallback=False):  # raises if ES do
   <code>db_fallback=</code> always wins. <code>ES_ONLY</code> models ignore it — they have no
   database to fall back to and <a href="#es-only-failures">always raise</a>. A <em>mid-stream</em>
   <code>es_scan()</code> failure of a <code>DUAL</code> model still stops rather than raising, since its
-  cursor is already gone.</p>
+  cursor is already gone; with <code>query=</code> it raises.</p>
 
   <h4 id="es-only-failures">Failures on <code>ES_ONLY</code> models</h4>
   <p>Elasticsearch holds the only copy, so a failure is never turned into a success or a zero.
@@ -2034,6 +2034,18 @@ class AuditEvent(SnapModel):
       <td>An explicit <code>"app_label.codename"</code>. Left unset, the permission is derived from
       <code>methods</code>: <code>view_&lt;model&gt;</code> when every method is safe
       (GET/HEAD/OPTIONS), <code>change_&lt;model&gt;</code> otherwise.</td></tr>
+  <tr><td><code>input</code></td><td><code>None</code></td>
+      <td>A DRF serializer class or its dotted path. Validates <code>request.data</code> (the query
+      string for <code>GET</code>/<code>HEAD</code>/<code>OPTIONS</code>) before the method runs; bad input
+      is a <code>400</code>, the result is <code>request.snap_input</code>. Also documents the request in
+      OpenAPI.</td></tr>
+  <tr><td><code>output</code></td><td><code>None</code></td>
+      <td>Serializer class or dotted path describing the answer in OpenAPI. Not enforced.</td></tr>
+  <tr><td><code>summary</code>, <code>description</code></td><td><code>""</code></td>
+      <td>Texts in OpenAPI.</td></tr>
+  <tr><td><code>scope</code></td><td><code>None</code></td>
+      <td>An API-token caller must also hold this scope (a token with no scopes is refused). Session
+      and other callers are checked by permission only.</td></tr>
   </table>
 
   <p><strong>An action can never widen a model's own policy.</strong> Every action URL is wired to
@@ -2050,10 +2062,33 @@ class AuditEvent(SnapModel):
   <code>rest_framework.response.Response</code> you build yourself, for a custom status or headers.
   Raise <code>snapadmin.api.views.SnapActionError("message", status=409)</code> to answer with an
   error — turned into the same <code>{"detail": "message"}</code> envelope every other error path in
-  the API already uses. Every model's registered actions (name, scope, methods, URL) are listed at
-  <a href="#api-rest"><code>GET /api/models/schema/</code></a> — the concrete, per-model action set
-  drf-spectacular's static schema cannot enumerate for the one generic dispatcher operation it
-  documents instead.</p>
+  the API already uses.</p>
+
+  <pre><code>class ApplyDiscount(serializers.Serializer):
+    percent = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=50)
+
+@snap_action(input=ApplyDiscount, output="shop.serializers.OrderTotal",
+             summary="Apply a discount", scope="orders:discount")
+def apply_discount(self, request):
+    percent = request.snap_input["percent"]
+    ...</code></pre>
+  <p>A request is answered in this order: <code>404</code> (unknown action), <code>405</code> (method),
+  <code>403</code> (permission, scope), the object lookup, then input validation (<code>400</code>).</p>
+  <p>Each action is its own operation in the OpenAPI schema (tag <code>&lt;app&gt;.&lt;Model&gt;</code>),
+  listed <strong>only for a caller who may run it</strong>: an anonymous reader sees none, a token sees
+  what its models, permissions and scopes allow. The schema view authenticates with the API's classes
+  too and answers <code>Cache-Control: private</code>, so an invalid token on <code>/schema/</code> is
+  refused, and Swagger UI reloads the schema after <em>Authorize</em>. <code>manage.py spectacular</code>
+  and your own schema view need the generator named; the command then lists every action:</p>
+  <pre><code>SPECTACULAR_SETTINGS = {"DEFAULT_GENERATOR_CLASS": "snapadmin.api.schema.SnapSchemaGenerator"}</code></pre>
+  <p><code>GET /api/models/schema/</code> lists every model's actions (name, methods, summary, scope,
+  URL), not filtered by caller.</p>
+
+  <h4 id="api-schema-per-caller">The whole schema per caller — <code>SNAPADMIN_SCHEMA_PER_CALLER</code></h4>
+  <p>Default <code>False</code>. With <code>SNAPADMIN_SCHEMA_PER_CALLER = True</code> the whole schema is
+  narrowed to the caller: an operation they may not use is left out, a generic model operation stays only
+  if they may use that verb on at least one model, and its <code>app_label</code>/<code>model_name</code>
+  parameters list the reachable ones. Anonymous readers then see only public endpoints.</p>
 
   <p><strong>GraphQL has no mutation counterpart, and none is planned.</strong> The GraphQL schema is
   read-only by design (see <a href="#api-graphql">GraphQL API</a>) — <code>@snap_action</code> is a
@@ -2509,6 +2544,42 @@ with reserve(f"tenant:{tenant_id}", windows={60: 100, 3600: 1000}, concurrency=5
   --rate-limit N</code> management command (caps the "call to the external feed" to N runs per minute,
   plus a <code>concurrency=1</code> guard against two syncs racing the same feed).</p>
 
+  <h3 id="api-throttle-classes">Throttles per token, tenant or scope — <code>SnapLimitThrottle</code></h3>
+  <p><code>snapadmin.api.throttling.SnapLimitThrottle</code> is a DRF throttle over
+  <code>reserve()</code>. Override <code>limit_key()</code> (who shares a counter; default: token, else
+  user, else client address; <code>None</code> = does not apply) and set <code>windows</code> or override
+  <code>limit_windows()</code> (<code>{}</code> or a returned <code>None</code> = unlimited). Set
+  <code>sliding = True</code> for a sliding window. A refusal is <code>429</code> with
+  <code>Retry-After</code>.</p>
+  <pre><code># myproject/throttles.py
+class TenantThrottle(SnapLimitThrottle):
+    scope = "tenant"
+    windows = {60: 600, 86400: 50_000}
+
+    def limit_key(self, request, view):
+        tenant = self.request_tenant(request)
+        return None if tenant is None else f"tenant:{tenant}"
+
+class BulkScopeThrottle(SnapLimitThrottle):
+    scope = "bulk"
+
+    def limit_windows(self, request, view):
+        token = self.request_token(request)
+        return {60: 30} if token and "bulk" in token.allowed_scopes else None
+
+# settings.py (default [])
+SNAPADMIN_API_THROTTLE_CLASSES = ["myproject.throttles.TenantThrottle"]</code></pre>
+  <p>The classes are <strong>added</strong> to a view's own throttles on the model, token, export, user,
+  permission, model-introspection and reindex endpoints. Health, offline data, SSO providers, GraphQL and
+  the schema pages are <strong>not</strong> covered. An entry that cannot be imported, is not a
+  <code>BaseThrottle</code> or has no windows is <code>snapadmin.E037</code>.</p>
+  <div class="alert alert-warning"><strong>Tenant pitfall:</strong> DRF runs throttles before SnapAdmin
+  binds a token's tenant, so <code>get_current_tenant()</code> is wrong there. Use
+  <code>self.request_tenant(request)</code>.</div>
+  <p>Counters need a shared cache (<code>SNAPADMIN_LIMITS_CACHE_ALIAS</code>) with more than one process.
+  <code>limits.reset(TenantThrottle.counter_key("tenant:acme"), periods=(60, 86400))</code> clears one;
+  <code>limits.cooldown()</code> takes the same key.</p>
+
   <!-- ── Failed-Login Limits ───────────────────────────────────────────────── -->
   <h2 id="login-guard">🚪 Failed-Login Limits</h2>
   <p>Limits guessing of passwords. Nothing is limited until you switch it on or use it.</p>
@@ -2760,8 +2831,79 @@ Product.delete_pks_from_es(pks)          # one bulk delete_by_query, not one cal
   other ES write path. <code>delete_pks_from_es()</code> is the exception on purpose — it
   <em>returns</em> whether the mirror was cleared, which is how the retention purge can raise
   <code>SnapPurgeError</code> instead of reporting a partial purge as a clean one.</p>
-  <p>Rows <em>changed</em> by <code>on_delete=SET_NULL</code> are not re-indexed: their documents keep the
-  old value until the next save or <code>manage.py snapadmin_reindex</code>.</p>
+  <p>Rows that only <em>changed</em> are followed too. <code>on_delete=SET_NULL</code>,
+  <code>SET_DEFAULT</code> and <code>SET(...)</code> rewrite the foreign key with a bulk update that sends
+  no signal, so a <code>pre_delete</code> receiver on the target notes which mirrored rows point at it and
+  re-indexes them once the transaction has committed (nothing is written on a rollback, and nothing at all
+  is queried with <code>ELASTICSEARCH_ENABLED = False</code>). <code>suppress_es_delete_receiver()</code>
+  does not switch this off.</p>
+  <p><code>bulk_create()</code>, <code>bulk_update()</code> and <code>QuerySet.update()</code> stay
+  unmirrored. Write their documents with <code>index_pks_in_es(pks, using=None, chunk_size=500)</code>: it
+  reads the rows across every tenant, skips missing keys, and returns <code>False</code> (logged as
+  <code>es_index_rows_failed</code>) when Elasticsearch refused. It raises <code>ValueError</code> for
+  <code>ES_ONLY</code>.</p>
+  <pre><code>pks = list(Product.objects.filter(category=old).values_list("pk", flat=True))
+Product.objects.filter(pk__in=pks).update(category=new)
+Product.index_pks_in_es(pks)</code></pre>
+
+  <h3 id="es-bulk">Bulk writes on <code>ES_ONLY</code> models — <code>bulk_upsert()</code></h3>
+  <p><code>bulk_upsert(objects, chunk_size=500, refresh=False)</code> stores many objects through the bulk
+  API and returns how many were stored (<code>0</code> with <code>ELASTICSEARCH_ENABLED = False</code>). An
+  object with a <code>pk</code> replaces the document of that id; one without gets a random 63-bit id and is
+  <em>created</em>, so a collision is an error and never an overwrite. Like <code>save()</code> it runs no
+  <code>full_clean()</code>, and encrypted fields are not sent.</p>
+  <pre><code>from snapadmin.es import SnapEsBulkError
+
+try:
+    SearchLog.bulk_upsert([SearchLog(query="laptop"), SearchLog(pk=42, query="hub")], refresh="wait_for")
+except SnapEsBulkError as exc:
+    exc.stored   # how many made it
+    exc.failed   # [(pk, error type), ...] — never the reason text, it can quote values</code></pre>
+  <p>If the request itself fails, <code>SnapEsUnavailable</code> is raised and earlier chunks may already be
+  stored. On a tenant-scoped model a tenant must be bound: a blank tenant is stamped, and another tenant's
+  value, or an id that another tenant's document holds, raises <code>ValueError</code> before anything is
+  written. Under <code>use_all_tenants()</code> every object must carry a tenant. The check of existing ids
+  is <strong>not atomic</strong> with the write. Models with a table raise
+  <code>ImproperlyConfigured</code>: use <code>bulk_create()</code> and <code>index_pks_in_es()</code>.</p>
+
+  <h3 id="es-mget">Many keys at once — <code>es_mget()</code></h3>
+  <p><code>es_mget(pks)</code> returns <code>{pk: object}</code>. Missing keys, and another tenant's, are
+  left out. <code>ES_ONLY</code> reads the index (one request per 1000 keys; an index that does not exist
+  yet, or Elasticsearch switched off, gives <code>{}</code>; any other failure raises
+  <code>SnapEsUnavailable</code>). <code>DUAL</code> and <code>DB_ONLY</code> ask the database.</p>
+  <pre><code>logs = SearchLog.es_mget([41, 42, 43])   # {41: &lt;SearchLog&gt;, 42: &lt;SearchLog&gt;}</code></pre>
+
+  <h3 id="es-query">Ranges, prefixes and negation — <code>query=</code></h3>
+  <p><code>es_filter()</code>, <code>es_count()</code> and <code>es_scan()</code> accept
+  <code>query=</code>, a mapping in the Elasticsearch query DSL, combined with the keyword terms:</p>
+  <pre><code>Product.es_filter(
+    available=True,
+    query={"bool": {"must_not": [{"prefix": {"name": "Test"}}],
+                    "filter": [{"range": {"price": {"gte": 10, "lt": 100}}}]}},
+)</code></pre>
+  <p>It is rebuilt from an allowlist: <code>bool</code> (<code>must</code>, <code>should</code>,
+  <code>must_not</code>, <code>filter</code>, <code>minimum_should_match</code>), <code>term</code>,
+  <code>terms</code> (a list of values), <code>range</code> (<code>gt gte lt lte format time_zone</code>),
+  <code>prefix</code> (<code>value</code>, <code>case_insensitive</code>), <code>exists</code>,
+  <code>ids</code>, <code>match</code> (<code>query operator fuzziness</code>) and
+  <code>match_all</code>. Anything else (scripts, <code>query_string</code>, <code>nested</code>, joins) and
+  more than 10 levels raise <code>ValueError</code>. Field names are <code>__</code> paths of the mapping.
+  The query is one more filter clause beside the tenant term, so it can only narrow.</p>
+  <ul>
+    <li><strong>No database fallback.</strong> A <code>DUAL</code> model that cannot use Elasticsearch
+    raises <code>SnapEsUnavailable</code> whatever <code>db_fallback</code> says. <code>ES_ONLY</code> with
+    Elasticsearch off stays empty.</li>
+    <li>Only a <em>mapping</em> is a query. <code>SearchLog.es_filter(query="laptop")</code> is still a term
+    on its field <code>query</code>.</li>
+    <li><strong>Application code only.</strong> REST, GraphQL and the admin never pass one. To build one
+    from user input, check it first:
+    <code>guard_es_query(user, model, query)</code> raises <code>PermissionDenied</code> when it names a
+    field hidden from that user (masked, read-guarded, their <code>copy_to</code> targets, and computed keys
+    when anything is hidden). It does not check model permissions.</li>
+  </ul>
+  <pre><code>from snapadmin.es.query import guard_es_query
+
+Product.es_filter(query=guard_es_query(request.user, Product, data))</code></pre>
 
   <h3>Custom analyzers &amp; index settings — <code>es_index_settings</code></h3>
   <p>Index-level settings (custom analyzers under <code>analysis</code>, <code>number_of_shards</code>,
@@ -5781,6 +5923,8 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>SNAPADMIN_THEME_AUTH_ADMIN</code></td><td><code>True</code></td><td>With the optional Unfold theme installed, re-register Django's stock <code>User</code>/<code>Group</code> admins with Unfold's theme and forms (see <a href="#themed-auth-admin">Themed auth admin</a>)</td></tr>
     <tr><td><code>SNAPADMIN_SHOW_IN_FORM_DEFAULT</code></td><td><code>False</code></td><td>Project-wide default for every <code>Snap*Field</code>'s <code>show_in_form</code> — raise it when adopting SnapAdmin onto models that never set the flag per field; an explicit per-field value still wins (<code>snapadmin.W015</code> flags a model whose form would render empty regardless of the cause)</td></tr>
     <tr><td><code>SNAPADMIN_CONNECTIVITY_ENABLED</code></td><td><code>False</code></td><td>Load the admin-wide health-poll/save-guard/sidebar-badge layer (<code>snapadmin/js/connectivity.js</code>) — only takes effect when at least one registered model also has <code>offline_mode = True</code> (see <a href="#offline">Offline Mode</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_API_THROTTLE_CLASSES</code></td><td><code>[]</code></td><td>Extra DRF throttle classes (dotted paths or classes) for the API endpoints, e.g. <code>["myproject.throttles.TenantThrottle"]</code> (<a href="#api-throttle-classes">Throttles</a>); a bad entry is <code>snapadmin.E037</code></td></tr>
+    <tr><td><code>SNAPADMIN_SCHEMA_PER_CALLER</code></td><td><code>False</code></td><td><code>True</code> narrows the whole OpenAPI schema to the caller (<a href="#api-schema-per-caller">per caller</a>); <code>@snap_action</code> entries are always per caller</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CACHE_ALIAS</code></td><td><code>"default"</code></td><td>Which <code>CACHES</code> entry <code>snapadmin.limits.reserve()</code> stores its window/concurrency/cooldown counters in — point it at a shared backend before relying on quotas across more than one worker process (see <a href="#quotas">Quotas &amp; Rate Limits</a>)</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CLOCK</code></td><td><code>time.time</code></td><td>Callable or dotted path returning epoch seconds, used by <code>snapadmin.limits</code> for its windows, so tests can move time: <code>SNAPADMIN_LIMITS_CLOCK = "myapp.testing.clock"</code>. A value that cannot be called fails <code>manage.py check</code> (<code>snapadmin.E029</code>)</td></tr>
     <tr><td><code>SNAPADMIN_TENANT_BIND_HOOK</code></td><td><code>None</code></td><td>Callable or dotted path <code>hook(tenant, connection)</code> for row-level security (<a href="#tenant-database-policy">details</a>)</td></tr>
@@ -7166,7 +7310,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E036</code> and
+    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E037</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

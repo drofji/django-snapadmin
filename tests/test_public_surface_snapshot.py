@@ -199,6 +199,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "check_admin_read_only",
         # 0.1.0b11 (#EXT3f): unusable setting values (E029) and the quiet cases (W028–W030).
         "check_setting_values",
+        "check_api_throttle_classes",
         "check_throttle_rates",
         "check_removed_storage_settings",
         "check_builtin_admins_registered",

@@ -12,7 +12,7 @@ registry. It must not import ``snapadmin.models`` at module level.
 import os
 import secrets
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any, NoReturn, cast
@@ -20,7 +20,7 @@ from typing import Any, NoReturn, cast
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured
 from django.core.signals import setting_changed
-from django.db import models
+from django.db import models, router
 
 from snapadmin import retention
 from snapadmin.conf import get_setting
@@ -31,7 +31,8 @@ from snapadmin.es.backend import (
     client_kwargs,
     index_document,
 )
-from snapadmin.es.errors import SnapEsUnavailable, is_not_found
+from snapadmin.es.errors import SnapEsBulkError, SnapEsUnavailable, is_not_found
+from snapadmin.es.query import compile_es_query
 from snapadmin.es.queryset import EsQuerySet
 from snapadmin.es.storage import EsStorageMode
 from snapadmin.logging_config import get_logger
@@ -71,6 +72,8 @@ _ES_KEYWORD_SUBFIELD_TYPES = frozenset({"keyword", "constant_keyword", "wildcard
 # Default number of buckets returned per ``es_aggregate`` facet (ES's own
 # ``terms`` aggregation default), overridable per call via ``size=``.
 _ES_DEFAULT_AGG_SIZE = 10
+# "query= was not passed": ``None`` can be a term value.
+_NO_QUERY: Any = object()
 
 
 # ===========================================================================
@@ -864,6 +867,27 @@ class EsMirrorMixin(models.Model):
         return resolved
 
     @classmethod
+    def _take_es_query(cls, terms: dict, query: Any) -> dict | None:
+        """The compiled ``query=`` mapping. Anything else is what it always was, a
+        term on the field ``query``, and is put back into ``terms``."""
+        if query is _NO_QUERY:
+            return None
+        if isinstance(query, Mapping):
+            return compile_es_query(cls, query)
+        if query is None and "query" not in (cls.get_es_mapping() or {}):
+            return None
+        terms["query"] = query
+        return None
+
+    @classmethod
+    def _raise_es_query_unavailable(cls, method: str, cause: Exception | None) -> NoReturn:
+        """``query=`` has no database equivalent: an approximation would look exact."""
+        raise SnapEsUnavailable(
+            f"{cls.__name__}.{method}: Elasticsearch is unavailable and query= has no database "
+            "fallback."
+        ) from cause
+
+    @classmethod
     def _es_db_fallback(cls, db_fallback: bool | None) -> bool:
         """Resolve the effective ES→DB fallback posture for a query method.
 
@@ -899,6 +923,7 @@ class EsMirrorMixin(models.Model):
         query_string: str | None = None,
         limit: int | None = None,
         db_fallback: bool | None = None,
+        query: Any = _NO_QUERY,
         **terms,
     ):
         """Structured Elasticsearch term filter — the counterpart to es_search().
@@ -926,16 +951,25 @@ class EsMirrorMixin(models.Model):
         project-wide ``SNAPADMIN_ES_DB_FALLBACK`` setting (default ``True``).
         ES_ONLY models ignore it (no database to fall back to).
 
-        Raises ``ValueError`` for an unknown or non-term-filterable field, and
-        :class:`SnapEsUnavailable` when ES is unavailable and the fallback is
-        disabled.
+        ``query=`` takes a mapping, an allowlisted part of the Elasticsearch query
+        DSL (see :func:`snapadmin.es.query.compile_es_query`), added as one more
+        filter clause, so it can only narrow the result. It has no database
+        equivalent: a model that cannot use Elasticsearch raises
+        :class:`SnapEsUnavailable`. Anything but a mapping is a term on the field
+        ``query``. Pass it from application code only; for user input run it
+        through :func:`snapadmin.es.query.guard_es_query` first.
+
+        Raises ``ValueError`` for an unknown or non-term-filterable field or a
+        refused query, and :class:`SnapEsUnavailable` when ES is unavailable and
+        the fallback is disabled.
         """
         # Resolve/validate every term up-front so a bad field raises regardless
         # of which backend ends up answering the query.
+        compiled = cls._take_es_query(terms, query)
         resolved = cls._resolve_es_terms(terms)
 
         limit = limit or get_setting("SNAPADMIN_ES_SEARCH_LIMIT", 1000)
-        fallback = cls._es_db_fallback(db_fallback)
+        fallback = compiled is None and cls._es_db_fallback(db_fallback)
         es_intended = cls.es_index_enabled or cls.es_storage_mode != EsStorageMode.DB_ONLY
         use_es = es_intended and getattr(settings, "ELASTICSEARCH_ENABLED", False)
         es_error: Exception | None = None
@@ -946,7 +980,7 @@ class EsMirrorMixin(models.Model):
                 response = es.search(
                     index=cls.get_es_index_name(),
                     body={
-                        "query": cls._build_es_term_query(resolved, query_string),
+                        "query": cls._build_es_term_query(resolved, query_string, compiled),
                         "size": limit,
                     },
                 )
@@ -986,6 +1020,8 @@ class EsMirrorMixin(models.Model):
         if cls.es_storage_mode == EsStorageMode.ES_ONLY:
             return cls._tag_search_backend(EsQuerySet(cls, []), "elasticsearch")
 
+        if compiled is not None:
+            cls._raise_es_query_unavailable("es_filter", es_error)
         if es_intended and not fallback:
             cls._raise_es_unavailable("es_filter", es_error)
 
@@ -999,12 +1035,15 @@ class EsMirrorMixin(models.Model):
         return cls._tag_search_backend(qs, "database")
 
     @classmethod
-    def _build_es_term_query(cls, resolved_terms: dict, query_string: str | None) -> dict:
+    def _build_es_term_query(
+        cls, resolved_terms: dict, query_string: str | None, query: dict | None = None
+    ) -> dict:
         """Assemble the ES query body shared by es_filter/es_aggregate.
 
         ``resolved_terms`` maps already-resolved ES field paths to scalar (→
         ``term``) or list/tuple/set (→ ``terms``) values, run in filter context.
-        A non-empty ``query_string`` is added as a scored ``must`` multi_match.
+        A non-empty ``query_string`` is added as a scored ``must`` multi_match, and
+        a compiled ``query`` as one more filter clause beside the tenant term.
         """
         clauses = [
             (
@@ -1014,6 +1053,8 @@ class EsMirrorMixin(models.Model):
             )
             for field, value in resolved_terms.items()
         ]
+        if query is not None:
+            clauses.append(query)
         if query_string:
             return {
                 "bool": {
@@ -1166,6 +1207,7 @@ class EsMirrorMixin(models.Model):
         *,
         query_string: str | None = None,
         db_fallback: bool | None = None,
+        query: Any = _NO_QUERY,
         **terms,
     ) -> int:
         """Exact number of documents matching a structured ES term query.
@@ -1197,15 +1239,18 @@ class EsMirrorMixin(models.Model):
         ``None`` (the default) defers to ``SNAPADMIN_ES_DB_FALLBACK`` (default
         ``True``). ES_ONLY models ignore it.
 
-        Raises ``ValueError`` for an unknown or non-term-filterable field, and
-        :class:`SnapEsUnavailable` when ES is unavailable and the fallback is
-        disabled.
+        ``query=`` is the same as for :meth:`es_filter`, with no database fallback.
+
+        Raises ``ValueError`` for an unknown or non-term-filterable field or a
+        refused query, and :class:`SnapEsUnavailable` when ES is unavailable and
+        the fallback is disabled.
         """
         # Resolve/validate every term up-front so a bad field raises regardless
         # of which backend ends up answering the query.
+        compiled = cls._take_es_query(terms, query)
         resolved = cls._resolve_es_terms(terms)
 
-        fallback = cls._es_db_fallback(db_fallback)
+        fallback = compiled is None and cls._es_db_fallback(db_fallback)
         es_intended = cls.es_index_enabled or cls.es_storage_mode != EsStorageMode.DB_ONLY
         use_es = es_intended and getattr(settings, "ELASTICSEARCH_ENABLED", False)
         es_error: Exception | None = None
@@ -1215,7 +1260,7 @@ class EsMirrorMixin(models.Model):
                 es = cls.get_es_client()
                 response = es.count(
                     index=cls.get_es_index_name(),
-                    body={"query": cls._build_es_term_query(resolved, query_string)},
+                    body={"query": cls._build_es_term_query(resolved, query_string, compiled)},
                 )
                 return int(response.get("count", 0))
             except Exception as exc:
@@ -1236,6 +1281,8 @@ class EsMirrorMixin(models.Model):
         if cls.es_storage_mode == EsStorageMode.ES_ONLY:
             return 0
 
+        if compiled is not None:
+            cls._raise_es_query_unavailable("es_count", es_error)
         if es_intended and not fallback:
             cls._raise_es_unavailable("es_count", es_error)
 
@@ -1271,6 +1318,7 @@ class EsMirrorMixin(models.Model):
         db_fallback: bool | None = None,
         source: bool | None = None,
         limit: int | None = None,
+        query: Any = _NO_QUERY,
         **terms,
     ) -> Iterator["EsMirrorMixin"] | Iterator[Any]:
         """Deep-scan iterator — yield every matching document, no ``from`` paging.
@@ -1322,6 +1370,9 @@ class EsMirrorMixin(models.Model):
         gone, so there is no database scan to suppress there. ES_ONLY models ignore
         ``db_fallback``.
 
+        ``query=`` is the same as for :meth:`es_filter`, with no database fallback:
+        a failure raises :class:`SnapEsUnavailable`, mid-stream included.
+
         Raises ``ValueError`` (eagerly, before iteration) for a non-positive
         ``page_size`` / ``limit`` or an unknown / non-term-filterable field, and
         :class:`SnapEsUnavailable` (lazily, on iteration) when ES is unavailable
@@ -1337,9 +1388,10 @@ class EsMirrorMixin(models.Model):
             )
         # Resolve/validate every term up-front so a bad field raises on the call,
         # not lazily on the first `next()` of the returned generator.
+        compiled = cls._take_es_query(terms, query)
         resolved = cls._resolve_es_terms(terms)
         page_size = page_size or get_setting("SNAPADMIN_ES_SEARCH_LIMIT", 1000)
-        fallback = cls._es_db_fallback(db_fallback)
+        fallback = compiled is None and cls._es_db_fallback(db_fallback)
         pk_only = source is False
         return cls._es_scan_iter(
             resolved,
@@ -1349,6 +1401,7 @@ class EsMirrorMixin(models.Model):
             fallback,
             pk_only,
             limit,
+            compiled,
         )
 
     @classmethod
@@ -1361,6 +1414,7 @@ class EsMirrorMixin(models.Model):
         fallback: bool,
         pk_only: bool,
         limit: int | None,
+        compiled: dict | None = None,
     ) -> Iterator["EsMirrorMixin"] | Iterator[Any]:
         es_intended = cls.es_index_enabled or cls.es_storage_mode != EsStorageMode.DB_ONLY
         use_es = es_intended and getattr(settings, "ELASTICSEARCH_ENABLED", False)
@@ -1368,7 +1422,9 @@ class EsMirrorMixin(models.Model):
         if use_es:
             produced = False
             try:
-                for obj in cls._es_scan_via_es(resolved, query_string, page_size, pk_only, limit):
+                for obj in cls._es_scan_via_es(
+                    resolved, query_string, page_size, pk_only, limit, compiled
+                ):
                     produced = True
                     yield obj
                 return
@@ -1379,7 +1435,7 @@ class EsMirrorMixin(models.Model):
                     terms=list(terms),
                     produced=produced,
                     fallback="none"
-                    if produced
+                    if produced and compiled is None
                     else (
                         "raise"
                         if cls.es_storage_mode == EsStorageMode.ES_ONLY or not fallback
@@ -1392,13 +1448,16 @@ class EsMirrorMixin(models.Model):
                 # An ES_ONLY scan that stops early must not pass for a complete one.
                 if cls.es_storage_mode == EsStorageMode.ES_ONLY:
                     cls._raise_es_only_failure("es_scan", exc)
-                if produced:
+                # Nor may one with ``query=``: its contract is an exact answer or an error.
+                if produced and compiled is None:
                     return
                 es_error = exc
 
         # Database fallback — only meaningful for models with a table.
         if cls.es_storage_mode == EsStorageMode.ES_ONLY:
             return
+        if compiled is not None:
+            cls._raise_es_query_unavailable("es_scan", es_error)
         if es_intended and not fallback:
             cls._raise_es_unavailable("es_scan", es_error)
         try:
@@ -1422,10 +1481,11 @@ class EsMirrorMixin(models.Model):
         page_size: int,
         pk_only: bool,
         limit: int | None,
+        compiled: dict | None = None,
     ) -> Iterator["EsMirrorMixin"] | Iterator[Any]:
         es = cls.get_es_client()
         index_name = cls.get_es_index_name()
-        query = cls._build_es_term_query(resolved, query_string)
+        query = cls._build_es_term_query(resolved, query_string, compiled)
         search_after: list | None = None
         produced = 0
         while True:
@@ -1574,6 +1634,296 @@ class EsMirrorMixin(models.Model):
     def _es_delete_failures(response: object) -> int:
         """See :func:`snapadmin.retention.es_delete_failures`."""
         return retention.es_delete_failures(response)
+
+    @classmethod
+    def index_pks_in_es(cls, pks, *, using: str | None = None, chunk_size: int = 500) -> bool:
+        """Write the documents of the rows ``pks`` names, in bulk.
+
+        For writes that are not mirrored by themselves (``bulk_create``,
+        ``bulk_update``, ``QuerySet.update``)::
+
+            Product.objects.filter(category=old).update(category=new)
+            Product.index_pks_in_es(pks)
+
+        Rows are read through the base manager across every tenant, from
+        ``using`` (default: the database the model is written to); a key with no
+        row is skipped. Returns ``True`` when everything was written or
+        ``ELASTICSEARCH_ENABLED`` is off, ``False`` (logged as
+        ``es_index_rows_failed``) when it was not. ``ES_ONLY`` models have no
+        rows to read and raise ``ValueError``: use :meth:`bulk_upsert`.
+        """
+        if cls.es_storage_mode == EsStorageMode.ES_ONLY:
+            raise ValueError(
+                f"{cls.__name__}.index_pks_in_es: ES_ONLY has no rows; use bulk_upsert."
+            )
+        if chunk_size < 1:
+            raise ValueError(f"{cls.__name__}.index_pks_in_es: chunk_size must be positive.")
+        pks = list(pks)
+        if (
+            not pks
+            or not cls._es_mirrors()
+            or not getattr(settings, "ELASTICSEARCH_ENABLED", False)
+        ):
+            return True
+
+        from snapadmin.tenancy import _background_context
+
+        try:
+            es = cls.get_es_client()
+            cls._ensure_es_index_once()
+            index_name = cls.get_es_index_name()
+            with _background_context(cls, "reindex"):
+                rows = cls._base_manager.using(using or router.db_for_write(cls))
+                only = cls.es_reindex_only_fields()
+                if only is not None:
+                    rows = rows.only(*only)
+
+                def actions():
+                    for start in range(0, len(pks), chunk_size):
+                        for obj in rows.filter(pk__in=pks[start : start + chunk_size]):
+                            yield {
+                                "_index": index_name,
+                                "_id": obj.pk,
+                                "_source": obj.get_es_document(),
+                            }
+
+                _indexed, errors = bulk_helpers(es).bulk(
+                    es, actions(), chunk_size=chunk_size, raise_on_error=False
+                )
+        except Exception as exc:
+            logger.warning(
+                "es_index_rows_failed",
+                model=cls.__name__,
+                pk_count=len(pks),
+                error_type=type(exc).__name__,
+            )
+            return False
+        if errors:
+            logger.warning(
+                "es_index_rows_failed",
+                model=cls.__name__,
+                pk_count=len(pks),
+                error_count=len(cast(list, errors)),
+            )
+            return False
+        return True
+
+    # ------------------------------------------------------------------
+    # ES_ONLY bulk write and multi-get
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def bulk_upsert(
+        cls, objects: Iterable, *, chunk_size: int = 500, refresh: bool | str = False
+    ) -> int:
+        """Store many ``ES_ONLY`` objects with one bulk request per ``chunk_size``.
+
+        An object with a ``pk`` is indexed under it, replacing what is there. One
+        without gets a random 63-bit id and is *created*: a collision is an
+        error, never an overwrite. Like ``save()`` it runs no ``full_clean``, and
+        with ``ELASTICSEARCH_ENABLED=False`` it stores nothing and returns ``0``.
+        ``refresh`` is passed to the bulk request (``True`` or ``"wait_for"``).
+
+        For a tenant-scoped model a tenant must be bound: a blank tenant is
+        stamped, another tenant's value, or an id another tenant's document holds,
+        raises ``ValueError`` before anything is written. Under
+        ``use_all_tenants()`` every object must carry a tenant. The check of the
+        existing ids is not atomic with the write.
+
+        Returns the number stored. Raises :class:`SnapEsBulkError` when some were
+        refused and :class:`SnapEsUnavailable` when the request itself failed
+        (some chunks may already be stored).
+        """
+        if cls.es_storage_mode != EsStorageMode.ES_ONLY:
+            raise ImproperlyConfigured(
+                f"{cls.__name__}.bulk_upsert is for ES_ONLY models; use bulk_create() and then "
+                "index_pks_in_es()."
+            )
+        cls._require_es_only_support()
+        if chunk_size < 1:
+            raise ValueError(f"{cls.__name__}.bulk_upsert: chunk_size must be positive.")
+        objects = list(objects)
+        if not all(isinstance(obj, cls) for obj in objects):
+            raise TypeError(f"{cls.__name__}.bulk_upsert takes {cls.__name__} instances only.")
+        owner = cls._claim_es_tenant(objects)
+        if not objects or not getattr(settings, "ELASTICSEARCH_ENABLED", False):
+            return 0
+
+        index_name = cls.get_es_index_name()
+        try:
+            es = cls.get_es_client()
+        except Exception as exc:
+            raise SnapEsUnavailable(f"{cls.__name__}: Elasticsearch is not available.") from exc
+        if owner is not None:
+            cls._refuse_foreign_es_ids(es, [o.pk for o in objects if o.pk not in (None, "")], owner)
+
+        actions: list[dict] = []
+        minted: dict[str, Any] = {}
+        by_id: dict[str, Any] = {}
+        for obj in objects:
+            op = "index"
+            if obj.pk in (None, ""):
+                op = "create"
+                obj.pk = secrets.randbelow(9223372036854775807) + 1
+                minted[str(obj.pk)] = obj
+            by_id[str(obj.pk)] = obj.pk
+            actions.append(
+                {
+                    "_op_type": op,
+                    "_index": index_name,
+                    "_id": obj.pk,
+                    "_source": obj.get_es_document(),
+                }
+            )
+
+        try:
+            cls._ensure_es_index_once()
+            options: dict[str, Any] = {"refresh": refresh} if refresh else {}
+            stored, errors = bulk_helpers(es).bulk(
+                es, actions, chunk_size=chunk_size, raise_on_error=False, **options
+            )
+        except Exception as exc:
+            with _ES_STATE_LOCK:
+                _ES_ENSURED.discard((os.getpid(), index_name))
+            logger.warning(
+                "es_bulk_upsert_failed",
+                model=cls.__name__,
+                object_count=len(actions),
+                error_type=type(exc).__name__,
+            )
+            raise SnapEsUnavailable(
+                f"{cls.__name__}: Elasticsearch could not store the documents."
+            ) from exc
+
+        if not errors:
+            return stored
+        failed = []
+        for item in cast(list, errors):
+            (result,) = item.values()
+            error = result.get("error")
+            key = str(result.get("_id"))
+            failed.append(
+                (
+                    by_id.get(key, result.get("_id")),
+                    error.get("type", "unknown") if isinstance(error, dict) else "unknown",
+                )
+            )
+            # A retry must not "index" over the document a minted id collided with.
+            if key in minted:
+                minted[key].pk = None
+        logger.warning(
+            "es_bulk_upsert_failed",
+            model=cls.__name__,
+            stored=stored,
+            error_count=len(failed),
+        )
+        raise SnapEsBulkError(
+            f"{cls.__name__}: {len(failed)} document(s) were not stored.",
+            stored=stored,
+            failed=failed,
+        )
+
+    @classmethod
+    def _claim_es_tenant(cls, objects: list) -> Any:
+        """Check and stamp the tenant of ``objects``; the bound tenant, or ``None``
+        when existing documents need no ownership check."""
+        from snapadmin.tenancy import (
+            ALL_TENANTS,
+            _tenant_attname,
+            _tenant_model_field_name,
+            get_current_tenant,
+            is_tenant_scoped,
+        )
+
+        if not is_tenant_scoped(cls):
+            return None
+        current = get_current_tenant()
+        if current is None:
+            raise ValueError(f"{cls.__name__}.bulk_upsert: no tenant is bound.")
+        # An unmapped tenant would not be stored, and the document would be nobody's.
+        if _tenant_model_field_name(cls) not in (cls.get_es_mapping() or {}):
+            raise ValueError(f"{cls.__name__}.bulk_upsert: the tenant field is not ES-mapped.")
+        attname = _tenant_attname(cls)
+        values = [getattr(obj, attname) for obj in objects]
+        if current is ALL_TENANTS:
+            if any(value in (None, "") for value in values):
+                raise ValueError(f"{cls.__name__}.bulk_upsert: every object must carry a tenant.")
+            return None
+        if any(value not in (None, "") and value != current for value in values):
+            raise ValueError(f"{cls.__name__}.bulk_upsert: an object belongs to another tenant.")
+        for obj in objects:
+            setattr(obj, attname, current)
+        return current
+
+    @classmethod
+    def _es_mget_docs(cls, method: str, es: Any, body_of, ids: list) -> Iterator[dict]:
+        """The found documents of ``ids``, 1000 per request; a missing index has none."""
+        for start in range(0, len(ids), 1000):
+            try:
+                response = es.mget(
+                    index=cls.get_es_index_name(), body=body_of(ids[start : start + 1000])
+                )
+            except Exception as exc:
+                if is_not_found(exc):
+                    return
+                logger.warning("es_mget_failed", model=cls.__name__, error_type=type(exc).__name__)
+                cls._raise_es_only_failure(method, exc)
+            for doc in response.get("docs", []):
+                error = doc.get("error")
+                if error:
+                    if isinstance(error, dict) and error.get("type") == "index_not_found_exception":
+                        continue
+                    raise SnapEsUnavailable(
+                        f"{cls.__name__}.{method}: Elasticsearch could not answer the query."
+                    )
+                if doc.get("found"):
+                    yield doc
+
+    @classmethod
+    def _refuse_foreign_es_ids(cls, es: Any, pks: list, tenant: Any) -> None:
+        from snapadmin.tenancy import _tenant_model_field_name
+
+        field = _tenant_model_field_name(cls)
+
+        def body(chunk: list) -> dict:
+            return {"docs": [{"_id": str(pk), "_source": [field]} for pk in chunk]}
+
+        for doc in cls._es_mget_docs("bulk_upsert", es, body, pks):
+            stored = doc.get("_source", {}).get(field)
+            if stored is None or str(stored) != str(tenant):
+                raise ValueError(
+                    f"{cls.__name__}.bulk_upsert: an id is held by another tenant's document."
+                )
+
+    @classmethod
+    def es_mget(cls, pks: Iterable) -> dict:
+        """``{pk: object}`` for the keys that exist and the bound tenant may see.
+
+        ``ES_ONLY`` reads the documents (one request per 1000 keys); ``DUAL`` and
+        ``DB_ONLY`` ask the database, which is the authority. Missing keys are
+        left out, and so is everything while the index does not exist or
+        ``ELASTICSEARCH_ENABLED`` is off. Any other failure of an ``ES_ONLY``
+        read raises :class:`SnapEsUnavailable`.
+        """
+        if cls.es_storage_mode != EsStorageMode.ES_ONLY:
+            return cls._es_manager().in_bulk(list(pks))
+        ids = list(dict.fromkeys(str(pk) for pk in pks))
+        if not ids or not getattr(settings, "ELASTICSEARCH_ENABLED", False):
+            return {}
+
+        from snapadmin.tenancy import scope_queryset
+
+        try:
+            es = cls.get_es_client()
+        except Exception as exc:
+            raise SnapEsUnavailable(f"{cls.__name__}: Elasticsearch is not available.") from exc
+        found = []
+        for doc in cls._es_mget_docs("es_mget", es, lambda chunk: {"ids": chunk}, ids):
+            data = doc["_source"]
+            obj = cls(**{k: v for k, v in data.items() if k != "id"})
+            obj.pk = data.get("id")
+            found.append(obj)
+        return {obj.pk: obj for obj in scope_queryset(cls, EsQuerySet(cls, found))}
 
     @classmethod
     def delete_pks_from_es(cls, pks: list) -> bool:

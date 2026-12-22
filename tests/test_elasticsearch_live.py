@@ -230,3 +230,50 @@ class TestAnEsOnlyModelLivesEntirelyInTheCluster:
             found = list(SearchLog.es_filter(results_count=7, db_fallback=False))
 
         assert [row.query for row in found] == ["live query"]
+
+
+@pytest.mark.django_db
+class TestBulkWritesAndFreeQueries:
+    """``bulk_upsert``, ``es_mget`` and every clause ``query=`` accepts (#39)."""
+
+    def test_bulk_upsert_and_mget_round_trip(self, live_es):
+        from demo.apps.shop.models import SearchLog
+
+        SearchLog._ensure_es_index_and_mapping()
+        logs = [SearchLog(pk=1, query="alpha"), SearchLog(query="beta")]
+        assert SearchLog.bulk_upsert(logs, refresh=True) == 2
+        found = SearchLog.es_mget([1, logs[1].pk, 12345])
+        assert {obj.query for obj in found.values()} == {"alpha", "beta"}
+
+    def test_a_missing_index_has_nothing(self, live_es):
+        from demo.apps.shop.models import SearchLog
+
+        assert SearchLog.es_mget([1]) == {}
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {"term": {"query": "alpha"}},
+            {"terms": {"query": ["alpha"]}},
+            {"range": {"results_count": {"gte": 1, "lte": 1}}},
+            {"prefix": {"query": {"value": "AL", "case_insensitive": True}}},
+            {"ids": {"values": [1]}},
+            {"match": {"query": {"query": "alpha", "operator": "and", "fuzziness": "AUTO"}}},
+            {"bool": {"must": [{"exists": {"field": "results_count"}}]}},
+            {"bool": {"must_not": [{"term": {"results_count": 2}}]}},
+            {"bool": {"should": [{"term": {"results_count": 1}}], "minimum_should_match": 1}},
+            {"bool": {"filter": [{"match_all": {}}], "must_not": [{"term": {"id": 2}}]}},
+        ],
+    )
+    def test_every_clause_is_accepted_and_selective(self, live_es, query):
+        from demo.apps.shop.models import SearchLog
+
+        SearchLog._ensure_es_index_and_mapping()
+        SearchLog.bulk_upsert(
+            [SearchLog(pk=1, query="alpha", results_count=1),
+             SearchLog(pk=2, query="beta", results_count=2)],
+            refresh=True,
+        )
+        assert [obj.pk for obj in SearchLog.es_filter(query=query)] == [1]
+        assert SearchLog.es_count(query=query) == 1
+        assert [obj.pk for obj in SearchLog.es_scan(query=query)] == [1]

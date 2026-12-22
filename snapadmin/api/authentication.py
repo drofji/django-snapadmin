@@ -13,6 +13,7 @@ from django.utils.module_loading import import_string
 from rest_framework import authentication, exceptions
 
 from snapadmin.api.exceptions import DjangoValidationErrorMixin
+from snapadmin.api.throttling import get_api_throttle_classes
 from snapadmin.conf import get_setting
 from snapadmin.masking import PermissionUser
 from snapadmin.models import APIToken, hash_token_key
@@ -60,6 +61,16 @@ class SnapAPIAuthMixin(DjangoValidationErrorMixin, SnapTenantRebindMixin):
 
     def get_authenticators(self):
         return [auth() for auth in get_api_authentication_classes()]
+
+    def get_throttles(self):
+        """The view's own throttles plus ``SNAPADMIN_API_THROTTLE_CLASSES``."""
+        throttles = super().get_throttles()
+        present = {type(throttle) for throttle in throttles}
+        for throttle_class in get_api_throttle_classes():
+            if throttle_class not in present:
+                present.add(throttle_class)
+                throttles.append(throttle_class())
+        return throttles
 
 
 class APITokenAuthentication(authentication.BaseAuthentication):

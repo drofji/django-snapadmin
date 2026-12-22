@@ -16,9 +16,15 @@ itself; ``snapadmin.models`` is the one downstream code imports from.
 
 from __future__ import annotations
 
-from snapadmin.es.errors import SnapEsUnavailable
+from snapadmin.es.errors import SnapEsBulkError, SnapEsUnavailable
 from snapadmin.es.manager import EsManager
 from snapadmin.es.queryset import EsQuerySet
 from snapadmin.es.storage import EsStorageMode
 
-__all__ = ["EsManager", "EsQuerySet", "EsStorageMode", "SnapEsUnavailable"]
+__all__ = [
+    "EsManager",
+    "EsQuerySet",
+    "EsStorageMode",
+    "SnapEsBulkError",
+    "SnapEsUnavailable",
+]

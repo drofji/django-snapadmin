@@ -165,6 +165,10 @@ Key protections:
 - **An `@snap_action` declared on an abstract base or a plain mixin is a route of every model built on
   it** (since 0.1.0b11; a concrete multi-table parent's actions stay with the parent), under exactly
   the rules below — review the abstract bases of your models when upgrading.
+- **The OpenAPI schema names an `@snap_action` only to a caller who may run it** (active user, token
+  `allowed_models`, permission, `scope`); anonymous readers see none. The generic schema stays public
+  unless `SNAPADMIN_SCHEMA_PER_CALLER = True`, and `GET /api/models/schema/` lists actions unfiltered.
+  `SNAPADMIN_API_THROTTLE_CLASSES` does not cover health, offline, SSO or GraphQL endpoints.
 - **`@snap_action` (user-defined REST actions) can never widen a model's own write policy.** Every
   action URL is wired to every HTTP verb, but Django REST Framework rejects a verb outside the
   view's `http_method_names` — the exact same descriptor that already resolves `api_read_only` /
@@ -790,6 +794,11 @@ so it cannot be swapped with a column's ciphertext. `Keyset.from_secret` derives
   `EsManager`. An **error** either way, because the failure is a cross-scope data leak; declare a
   manager that inherits from both (documented), or silence `snapadmin.E027` if the plain `EsManager`
   is really meant on a model that is not tenant-scoped.
+- **Free Elasticsearch queries** — `query=` on `es_filter`/`es_count`/`es_scan` is for application code
+  only: REST, GraphQL and the admin never forward one. It is rebuilt from an allowlist of clauses (no
+  scripts) and can only narrow the tenant filter, but it does not apply masking or read guards: run a query
+  built from user input through `snapadmin.es.query.guard_es_query(user, model, query)`, and check the
+  user's permission on the model yourself.
 - **Row-level tenant isolation** (`snapadmin.tenancy`) — a model opts in with `tenant_scoped = True`
   plus a tenant column (`tenant_field()`); once opted in, **every generated surface requires a bound
   tenant to see or write a single row**: the admin, REST, GraphQL, Elasticsearch routing

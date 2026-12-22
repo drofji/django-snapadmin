@@ -399,6 +399,15 @@ SNAPADMIN_LIMITS_CACHE_ALIAS = os.getenv('SNAPADMIN_LIMITS_CACHE_ALIAS', 'defaul
 # Fake clock for snapadmin.limits windows in tests: a dotted path to a callable
 # returning epoch seconds. None means time.time.
 SNAPADMIN_LIMITS_CLOCK = None
+# Extra throttles on the SnapAdmin API endpoints (demo/core/throttles.py): one
+# counter per tenant, one for tokens holding the discount scope.
+SNAPADMIN_API_THROTTLE_CLASSES = [
+    'demo.core.throttles.DemoTenantThrottle',
+    'demo.core.throttles.DemoScopeThrottle',
+]
+# True narrows the whole OpenAPI schema to the caller. The @snap_action entries
+# are always per caller.
+SNAPADMIN_SCHEMA_PER_CALLER = env_bool('SNAPADMIN_SCHEMA_PER_CALLER', False)
 # Row ceiling on the synchronous streaming export before it answers 413 and
 # steers the caller to the async export API (0 = unlimited).
 SNAPADMIN_EXPORT_MAX_ROWS = int(os.getenv('SNAPADMIN_EXPORT_MAX_ROWS', '0'))

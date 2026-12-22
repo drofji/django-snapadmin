@@ -145,7 +145,8 @@ class TestQueries:
         ("search", lambda: SearchLog.es_aggregate("results_count")),
         ("count", lambda: SearchLog.es_count()),
         ("search", lambda: list(SearchLog.es_scan())),
-    ], ids=["es_filter", "es_aggregate", "es_count", "es_scan"])
+        ("mget", lambda: SearchLog.es_mget([1])),
+    ], ids=["es_filter", "es_aggregate", "es_count", "es_scan", "es_mget"])
     def test_a_failed_query_raises(self, cluster, method, query):
         cluster(_es(**{method: True}))
 
@@ -205,7 +206,7 @@ class TestQueries:
         }
         assert queries == {
             "es_search", "es_filter", "es_aggregate", "es_count", "es_scan",
-            "es_reindex_all", "es_reindex_only_fields",
+            "es_reindex_all", "es_reindex_only_fields", "es_mget",
         }, "review: an ES_ONLY failure must raise SnapEsUnavailable, not return empty"
 
 
