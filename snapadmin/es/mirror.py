@@ -24,6 +24,13 @@ from django.db import models
 
 from snapadmin import retention
 from snapadmin.conf import get_setting
+from snapadmin.es.backend import (
+    _factory_client,
+    bulk_helpers,
+    client_class,
+    client_kwargs,
+    index_document,
+)
 from snapadmin.es.errors import SnapEsUnavailable, is_not_found
 from snapadmin.es.queryset import EsQuerySet
 from snapadmin.es.storage import EsStorageMode
@@ -87,6 +94,7 @@ _ES_STATE_SETTINGS = frozenset(
         "ELASTICSEARCH_KWARGS",
         "ELASTICSEARCH_ENABLED",
         "SNAPADMIN_ES_CLIENT_FACTORY",
+        "SNAPADMIN_SEARCH_BACKEND",
     }
 )
 
@@ -246,6 +254,9 @@ class EsMirrorMixin(models.Model):
 
         Connection is configurable beyond the URL:
 
+        ``SNAPADMIN_SEARCH_BACKEND`` picks the client (see
+        :mod:`snapadmin.es.backend`); both backends use these settings:
+
         - ``ELASTICSEARCH_KWARGS`` — dict merged into the ``Elasticsearch(...)``
           constructor (``api_key``, ``basic_auth``, ``ca_certs``,
           ``verify_certs``, ``retry_on_timeout``, ``max_retries``,
@@ -254,24 +265,22 @@ class EsMirrorMixin(models.Model):
           callable returning a ready client; takes precedence over everything
           else for fully custom setups (cloud_id, sniffing, custom transport).
         """
-        factory_path = get_setting("SNAPADMIN_ES_CLIENT_FACTORY", None)
-        if factory_path:
-            from django.utils.module_loading import import_string
+        client = _factory_client()
+        if client is not None:
+            return client
 
-            factory = import_string(factory_path) if isinstance(factory_path, str) else factory_path
-            return factory()
-
-        from elasticsearch import Elasticsearch
-
+        client_type = client_class()
         url = getattr(settings, "ELASTICSEARCH_URL", "http://localhost:9200")
-        kwargs = {"request_timeout": 5, **getattr(settings, "ELASTICSEARCH_KWARGS", {})}
+        kwargs = client_kwargs(
+            {"request_timeout": 5, **getattr(settings, "ELASTICSEARCH_KWARGS", {})}
+        )
         # One client per process and configuration (#EXT3k); the factory path
         # above is the project's own and is called as written — it owns caching.
-        key = (os.getpid(), Elasticsearch, url, repr(sorted(kwargs.items())))
+        key = (os.getpid(), client_type, url, repr(sorted(kwargs.items())))
         with _ES_STATE_LOCK:
             client = _ES_CLIENTS.get(key)
             if client is None:
-                client = _ES_CLIENTS[key] = Elasticsearch([url], **kwargs)
+                client = _ES_CLIENTS[key] = client_type([url], **kwargs)
         return client
 
     @staticmethod
@@ -473,7 +482,7 @@ class EsMirrorMixin(models.Model):
         try:
             es = self.get_es_client()
             self._ensure_es_index_once()
-            es.index(index=index_name, id=self.pk, document=self.get_es_document())
+            index_document(es, index=index_name, id=self.pk, document=self.get_es_document())
         except Exception as exc:
             # The index may be gone or broken: ensure it again on the next save.
             with _ES_STATE_LOCK:
@@ -1506,9 +1515,8 @@ class EsMirrorMixin(models.Model):
         if not getattr(settings, "ELASTICSEARCH_ENABLED", False):
             return {"skipped": True, "reason": "Elasticsearch not available"}
 
-        from elasticsearch import helpers
-
         es = cls.get_es_client()
+        helpers = bulk_helpers(es)
         cls._ensure_es_index_and_mapping()
         index_name = cls.get_es_index_name()
 

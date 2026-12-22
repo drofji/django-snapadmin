@@ -64,6 +64,7 @@ MAPPED_MODULES = [
     "snapadmin.api.exports",
     "snapadmin.exporting",
     "snapadmin.importing",
+    "snapadmin.xlsx_reader",
     "snapadmin.api.users",
     "snapadmin.api.health",
     "snapadmin.api.reindex",

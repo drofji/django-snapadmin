@@ -63,7 +63,9 @@ cp demo/dist.env demo/.env       # then edit demo/.env
 docker compose up --build        # db + redis + app + celery worker + beat
 ```
 
-Add Elasticsearch with `docker compose --profile es up --build`. See the
+Add Elasticsearch with `docker compose --profile es up --build`, or
+OpenSearch with `--profile opensearch` (then set `SNAPADMIN_SEARCH_BACKEND=opensearch` and
+`ELASTICSEARCH_URL=http://opensearch:9200`). See the
 top-of-file comments in [`../docker-compose.yml`](../docker-compose.yml) for the
 full profile matrix and the Traefik overlays.
 
@@ -132,6 +134,32 @@ python demo/manage.py snapadmin_import --model demo.Category --file /tmp/categor
 
 A semicolon file saved by Excel on Western European Windows needs
 `--encoding cp1252` (the delimiter is detected; `--delimiter ";"` sets it).
+
+An Excel file with German number formats, matching products by name through the
+hook in `demo/apps/shop/importers.py` (needs the `[xlsx]` extra):
+
+```bash
+python -c "
+import openpyxl
+book = openpyxl.Workbook()
+book.active.append(['name', 'price'])
+book.active.append(['Desk lamp', '1.234,50'])
+book.save('/tmp/products.xlsx')
+"
+python demo/manage.py snapadmin_import --model demo.Product --file /tmp/products.xlsx \
+    --decimal-comma --on-conflict update \
+    --find-existing demo.apps.shop.importers.find_product_by_name
+```
+
+Encrypting a value that is not a model column:
+
+```bash
+python demo/manage.py shell -c "
+from snapadmin.encryption import encrypt_value, decrypt_value
+token = encrypt_value('s3cret', aad='webhook:42')
+print(token, decrypt_value(token, aad='webhook:42'))
+"
+```
 
 Run `python demo/manage.py snapadmin_info` against this project to see the diagnostics
 report — version, the database/Elasticsearch/Celery status, and the demo's registered

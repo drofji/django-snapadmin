@@ -27,6 +27,7 @@ from snapadmin.conf import (
     REST_API_ENABLED_DEFAULT,
     get_setting,
 )
+from snapadmin.es.backend import backend_label, probe_client
 
 logger = structlog.get_logger(__name__)
 
@@ -202,10 +203,7 @@ class DashboardView(StaffRequiredMixin, TemplateView):
         if getattr(settings, "ELASTICSEARCH_ENABLED", False):
             es_status = "offline"
             try:
-                from elasticsearch import Elasticsearch
-
-                url = getattr(settings, "ELASTICSEARCH_URL", "http://localhost:9200")
-                es = Elasticsearch([url], request_timeout=1)
+                es = probe_client(request_timeout=1)
                 if es.ping():
                     es_status = "online"
             except Exception as exc:
@@ -213,10 +211,10 @@ class DashboardView(StaffRequiredMixin, TemplateView):
                 logger.info("dashboard_es_ping_failed", error=str(exc))
         else:
             es_status = "disabled"
-        # "Elasticsearch" is a product name — never translated.
+        # A product name (Elasticsearch / OpenSearch) — never translated.
         services.append(
             {
-                "name": "Elasticsearch",
+                "name": backend_label(),
                 "status": es_status,
                 "status_label": SERVICE_STATUS_LABELS[es_status],
             }

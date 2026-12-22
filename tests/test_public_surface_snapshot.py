@@ -228,6 +228,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "check_encryption_keys",
         "check_encryption_required",
         "check_es_mapping_present",
+        "check_search_backend",
         "check_extra_settings_admin_app",
         "check_fetch_by_max_values",
         "check_masked_fields",
@@ -356,6 +357,13 @@ SNAPSHOT: dict[str, list[str]] = {
         "resolve_natural_key",
         "run_import_job",
         "start_import",
+    ],
+    "snapadmin.xlsx_reader": [
+        "CellError",
+        "count_rows",
+        "iter_rows",
+        "read_header",
+        "sheet_name",
     ],
     "snapadmin.jobs": [
         "SnapExportJob",

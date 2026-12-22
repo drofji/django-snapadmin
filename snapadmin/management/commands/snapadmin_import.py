@@ -1,11 +1,13 @@
 """
-Import CSV/NDJSON rows into a SnapAdmin model, with a per-row NDJSON report.
+Import CSV/NDJSON/XLSX rows into a SnapAdmin model, with a per-row NDJSON report.
 
     python manage.py snapadmin_import --model demo.Product --file products.csv
     python manage.py snapadmin_import --model demo.Product --file products.csv --format csv
     python manage.py snapadmin_import --model demo.Product --file p.csv \\
         --map '{"Product Name": "name"}' --natural-key name --on-conflict update
     python manage.py snapadmin_import --model demo.Product --file products.csv --resume
+    python manage.py snapadmin_import --model demo.Product --file p.xlsx --sheet Products \\
+        --decimal-comma --find-existing demo.apps.shop.importers.find_product_by_name
 
 See :mod:`snapadmin.importing` for the full import contract (column mapping,
 the natural-key duplicate rule, the ``on_conflict`` modes, the write-surface
@@ -25,6 +27,7 @@ import json
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.utils.module_loading import import_string
 
 from snapadmin.importing import (
     SnapImportError,
@@ -38,7 +41,7 @@ from snapadmin.registry import is_registered
 
 
 class Command(BaseCommand):
-    help = "Import CSV/NDJSON rows into a SnapAdmin model, with a per-row NDJSON report."
+    help = "Import CSV/NDJSON/XLSX rows into a SnapAdmin model, with a per-row NDJSON report."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -46,13 +49,15 @@ class Command(BaseCommand):
             required=True,
             help="Target model, as app_label.ModelName (e.g. demo.Product).",
         )
-        parser.add_argument("--file", required=True, help="Path to the CSV or NDJSON input file.")
+        parser.add_argument(
+            "--file", required=True, help="Path to the CSV, NDJSON or XLSX input file."
+        )
         parser.add_argument(
             "--format",
-            choices=["csv", "json"],
+            choices=["csv", "json", "xlsx"],
             default=None,
             help="Input format. Inferred from --file's extension when omitted "
-            "(.csv -> csv; .json/.ndjson/.jsonl -> json).",
+            "(.csv -> csv; .json/.ndjson/.jsonl -> json; .xlsx -> xlsx).",
         )
         parser.add_argument(
             "--encoding",
@@ -64,7 +69,23 @@ class Command(BaseCommand):
             "--delimiter",
             default=None,
             help="CSV only: field delimiter, 'tab' for a tab. Default: detected from the "
-            "header line (comma, semicolon, tab or pipe). Decimal commas are not converted.",
+            "header line (comma, semicolon, tab or pipe).",
+        )
+        parser.add_argument(
+            "--sheet",
+            default=None,
+            help="XLSX only: worksheet to read. Needed when the workbook has several visible ones.",
+        )
+        parser.add_argument(
+            "--decimal-comma",
+            action="store_true",
+            help="CSV and XLSX: read text such as 1.234,50 in number columns as 1234.50.",
+        )
+        parser.add_argument(
+            "--find-existing",
+            default=None,
+            help="Dotted path to a find_existing(model, row) callable that returns the row a "
+            "file row duplicates, or None. Replaces the natural key.",
         )
         parser.add_argument(
             "--map",
@@ -148,6 +169,19 @@ class Command(BaseCommand):
         except User.DoesNotExist:
             raise CommandError(f"No user named {username!r}.") from None
 
+    @staticmethod
+    def _hook_from(path: str | None):
+        """``--find-existing`` imported, or a CommandError naming it."""
+        if not path:
+            return None
+        try:
+            hook = import_string(path)
+        except ImportError as exc:
+            raise CommandError(f"--find-existing {path!r} cannot be imported: {exc}") from exc
+        if not callable(hook):
+            raise CommandError(f"--find-existing {path!r} is not callable.")
+        return hook
+
     def _report(self, summary: _ImportSummary, report_path: str | None) -> None:
         """Print one run's outcome, and fail the command when the run did.
 
@@ -190,6 +224,7 @@ class Command(BaseCommand):
             else None
         )
         requested_by = self._user_from(options["requested_by"])
+        find_existing = self._hook_from(options["find_existing"])
 
         try:
             job = start_import(
@@ -204,6 +239,9 @@ class Command(BaseCommand):
                 resume=options["resume"],
                 encoding=options["encoding"],
                 delimiter=options["delimiter"],
+                sheet=options["sheet"],
+                decimal_comma=options["decimal_comma"] or None,
+                find_existing=find_existing,
             )
         except (SnapImportError, OSError) as exc:
             raise CommandError(str(exc)) from exc
@@ -217,6 +255,7 @@ class Command(BaseCommand):
             file_path=options["file"],
             chunk_size=options["chunk_size"],
             on_progress=_progress,
+            find_existing=find_existing,
         )
 
         if job.csv_delimiter:

@@ -21,6 +21,10 @@ PostgreSQL. To run them locally::
         -e xpack.security.enabled=false elasticsearch:8.19.3
     SNAPADMIN_TEST_ES_URL=http://localhost:9200 pytest -m real_es
 
+The same tests run against OpenSearch with
+``SNAPADMIN_TEST_SEARCH_BACKEND=opensearch`` and ``SNAPADMIN_TEST_ES_URL``
+pointing at the OpenSearch server.
+
 Each test owns its index and deletes it afterwards, so a failed run leaves
 nothing behind for the next one to trip over (#QA1f).
 """
@@ -36,6 +40,7 @@ from django.test import override_settings
 pytestmark = pytest.mark.real_es
 
 ES_URL = os.environ.get("SNAPADMIN_TEST_ES_URL", "http://localhost:9200")
+BACKEND = os.environ.get("SNAPADMIN_TEST_SEARCH_BACKEND", "elasticsearch")
 
 
 @pytest.fixture
@@ -43,7 +48,11 @@ def live_es():
     """A real client, with the demo's index removed before and after."""
     from demo.apps.shop.models import Product, SearchLog
 
-    with override_settings(ELASTICSEARCH_ENABLED=True, ELASTICSEARCH_URL=ES_URL):
+    with override_settings(
+        ELASTICSEARCH_ENABLED=True,
+        ELASTICSEARCH_URL=ES_URL,
+        SNAPADMIN_SEARCH_BACKEND=BACKEND,
+    ):
         client = Product.get_es_client()
         for model in (Product, SearchLog):
             client.indices.delete(index=model.get_es_index_name(), ignore_unavailable=True)

@@ -180,6 +180,21 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 20
+      opensearch:
+        # The second search backend (SNAPADMIN_SEARCH_BACKEND="opensearch"), the
+        # same image as the demo's compose file, published on 9201.
+        image: opensearchproject/opensearch:2.19.1
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9201:9200
+        options: >-
+          --health-cmd "curl -fsS http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -228,6 +243,17 @@ jobs:
           SNAPADMIN_TEST_POSTGRES_USER: snapadmin
           SNAPADMIN_TEST_POSTGRES_PASSWORD: snapadmin
           SNAPADMIN_TEST_ES_URL: http://localhost:9200
+        run: python -m pytest -m real_es
+
+      - name: Run the live-search tests against OpenSearch
+        env:
+          SNAPADMIN_TEST_POSTGRES: localhost
+          SNAPADMIN_TEST_POSTGRES_PORT: "5432"
+          SNAPADMIN_TEST_POSTGRES_DB: snapadmin_test
+          SNAPADMIN_TEST_POSTGRES_USER: snapadmin
+          SNAPADMIN_TEST_POSTGRES_PASSWORD: snapadmin
+          SNAPADMIN_TEST_ES_URL: http://localhost:9201
+          SNAPADMIN_TEST_SEARCH_BACKEND: opensearch
         run: python -m pytest -m real_es
 
   # ───────────────────────────────────────────────────────────────────────────

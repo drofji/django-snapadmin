@@ -109,6 +109,15 @@ _FINGERPRINT_DOMAIN = b"snapadmin/encryption/fingerprint/v1:"
 #: :func:`snapadmin.crypto.fingerprint`'s convention for age recipients.
 _FINGERPRINT_CHARS = 12
 
+#: Derivation of :meth:`Keyset.from_secret`. Changing any of these makes every
+#: value written with a derived key unreadable.
+_SECRET_SALT = b"snapadmin/encryption/from-secret/v1:"
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**15, 8, 1
+_SCRYPT_MAXMEM = 64 * 1024 * 1024
+
+#: Shortest passphrase :meth:`Keyset.from_secret` accepts.
+_MIN_SECRET_CHARS = 16
+
 #: Sentinel distinguishing "not resolved yet" from the resolved-and-real
 #: ``None`` that an unconfigured project produces.
 _UNRESOLVED = object()
@@ -124,6 +133,7 @@ class KeySource(str, Enum):
     FILE = "file"
     ENV = "env"
     SETTINGS = "settings"
+    SECRET = "secret"  # noqa: S105 - the source's name, not a password
 
 
 #: Longest key id echoed verbatim in an error message. A 32-byte key is 43
@@ -269,6 +279,50 @@ class Keyset:
                 )
             seen.add(key.id)
         return cls(keys=keys, source=source)
+
+    @classmethod
+    def from_secret(cls, name: str, secret: str) -> Keyset:
+        """A one-key set derived from a passphrase with scrypt.
+
+        ``name`` becomes the key id and part of the salt, so another name or
+        secret gives another key. Derivation is slow on purpose: build the set
+        once and reuse it. Prefer :func:`generate_key` where a random key can
+        be stored. No message ever repeats the secret.
+        """
+        if not isinstance(name, str) or not KEY_ID_PATTERN.match(name):
+            raise ImproperlyConfigured(
+                "Keyset.from_secret: the name is a key id — 1-64 characters from A-Z, a-z, "
+                "0-9, '-' and '_'."
+            )
+        if not isinstance(secret, str):
+            raise ImproperlyConfigured("Keyset.from_secret: the secret must be a str.")
+        if len(secret.strip()) < _MIN_SECRET_CHARS:
+            raise ImproperlyConfigured(
+                f"Keyset.from_secret: the secret needs at least {_MIN_SECRET_CHARS} characters."
+            )
+        encoded = secret.encode("utf-8", "surrogatepass")
+        try:
+            django_secret = str(getattr(settings, "SECRET_KEY", "") or "")
+        except ImproperlyConfigured:
+            django_secret = ""
+        if hmac.compare_digest(
+            secret.strip().encode("utf-8", "surrogatepass"),
+            django_secret.strip().encode("utf-8", "surrogatepass"),
+        ):
+            raise ImproperlyConfigured(
+                "Keyset.from_secret: the secret must not be SECRET_KEY, which is rotated for "
+                "other reasons and would take every value with it."
+            )
+        material = hashlib.scrypt(
+            encoded,
+            salt=_SECRET_SALT + name.encode("ascii"),
+            n=_SCRYPT_N,
+            r=_SCRYPT_R,
+            p=_SCRYPT_P,
+            maxmem=_SCRYPT_MAXMEM,
+            dklen=KEY_BYTES,
+        )
+        return cls.build((EncryptionKey(id=name, material=material),), source=KeySource.SECRET)
 
     @property
     def active(self) -> EncryptionKey:

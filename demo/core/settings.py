@@ -902,6 +902,8 @@ SNAPADMIN_RESTORE_SNAPSHOT_KEEP = int(os.getenv('SNAPADMIN_RESTORE_SNAPSHOT_KEEP
 # the demo. Defaults keep ES off for local dev and the test suite.
 ELASTICSEARCH_ENABLED = env_bool('ELASTICSEARCH_ENABLED', False)
 ELASTICSEARCH_URL = os.getenv('ELASTICSEARCH_URL', 'http://localhost:9200')
+# "elasticsearch" (default) or "opensearch"; the ELASTICSEARCH_* settings serve both.
+SNAPADMIN_SEARCH_BACKEND = os.getenv('SNAPADMIN_SEARCH_BACKEND', 'elasticsearch')
 
 # Extra kwargs merged into the Elasticsearch(...) constructor: api_key,
 # basic_auth, ca_certs, verify_certs, request_timeout, max_retries, ...

@@ -92,6 +92,26 @@ Breaking
 Added
 -----
 
+* **XLSX import.** ``snapadmin_import`` and ``start_import()`` read ``.xlsx`` files (``[xlsx]`` extra),
+  with ``--sheet`` for a workbook with several sheets. Error cells and formulas without a stored result
+  are refused instead of being imported as text or blanks. Run ``migrate`` (``snapadmin.0010``).
+
+* **Decimal commas.** ``--decimal-comma`` reads ``1.234,50`` in number columns of CSV and XLSX files.
+  Off by default; ambiguous values fail their row.
+
+* **Own duplicate rule for imports.** ``--find-existing dotted.path`` (``find_existing=``) replaces the
+  natural key with a ``find_existing(model, row)`` callable; what it returns is re-read under the job's
+  tenant.
+
+* **Encryption helpers for values outside the ORM.** ``encrypt_value`` / ``decrypt_value`` and
+  ``Keyset.from_secret(name, secret)`` in ``snapadmin.encryption``.
+
+* **OpenSearch as a second search backend.** Install ``django-snapadmin[opensearch]`` and set
+  ``SNAPADMIN_SEARCH_BACKEND = "opensearch"`` (default ``"elasticsearch"``). ``ELASTICSEARCH_ENABLED``,
+  ``ELASTICSEARCH_URL`` and ``ELASTICSEARCH_KWARGS`` serve both; ``api_key``, ``bearer_auth`` and
+  ``cloud_id`` are refused for OpenSearch instead of being silently ignored. New check
+  ``snapadmin.E036``.
+
 * **API tokens can be bound to one tenant** (``APIToken.tenant_id``). Set
   ``SNAPADMIN_TOKEN_TENANT_RESOLVER`` (default ``None``, such tokens are refused), for example
   ``"myproject.tenancy.token_tenant"``. It limits rows, not permissions: do not give such a token to a
@@ -195,6 +215,9 @@ Changed
 
 Fixed
 -----
+
+* **A secured cluster showed as offline** on the dashboard and in the health check: both pings ignored
+  ``ELASTICSEARCH_KWARGS`` (the credentials) and ``SNAPADMIN_ES_CLIENT_FACTORY``. They use both now.
 
 * **The Unfold theme is recognised from ``unfold.apps.BasicAppConfig``** and any other ``AppConfig`` path
   of the app, not only from the literal ``"unfold"``.

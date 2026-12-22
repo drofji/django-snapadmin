@@ -74,7 +74,9 @@ Declaring models
         ``snapadmin.models`` (#SIMPL1f) for size, and re-exported from there
         unchanged: ``from snapadmin.models import EsManager`` keeps working, and
         this is the module to read when working on the ES integration itself.
-        ``snapadmin.es.mirror`` holds ``EsMirrorMixin`` and the process-wide ES state.
+        ``snapadmin.es.mirror`` holds ``EsMirrorMixin`` and the process-wide ES state;
+        ``snapadmin.es.backend`` is the only module that imports a search client
+        (Elasticsearch or OpenSearch, ``SNAPADMIN_SEARCH_BACKEND``).
     ``snapadmin.retention``
         The GDPR retention purge (permanent deletion) shared by ``SnapModel``
         and ``@snap_model(data_retention_days=...)``.
@@ -164,10 +166,13 @@ APIs
     ``snapadmin.api.exports`` · ``snapadmin.exporting``
         Async row exports; pluggable sources via ``SNAPADMIN_EXPORT_SOURCES``.
     ``snapadmin.importing``
-        CSV/NDJSON import — the write-side counterpart, mirroring the export
+        CSV/NDJSON/XLSX import — the write-side counterpart, mirroring the export
         job's architecture in reverse (``SnapImportJob``, chunked crash-safe
         resume, an NDJSON report). Backs ``manage.py snapadmin_import``. CSV
-        ``encoding``/``delimiter`` are optional; decimal commas are not converted.
+        ``encoding``/``delimiter``/``sheet``/``decimal_comma`` are optional, and a
+        ``find_existing(model, row)`` hook replaces the natural key.
+    ``snapadmin.xlsx_reader``
+        The XLSX reader behind it (``[xlsx]`` extra).
     ``snapadmin.api.users`` · ``snapadmin.api.health`` · ``snapadmin.api.reindex``
     ``snapadmin.api.offline``
         Optional endpoints, each behind its own setting.
@@ -383,6 +388,8 @@ Operations
         columns, behind the lazily-imported ``[encryption]`` extra
         (``cryptography``). Nothing here runs, and no dependency is imported,
         until a model declares an encrypted field.
+        ``snapadmin.encryption.values`` (``encrypt_value`` / ``decrypt_value``) and
+        ``Keyset.from_secret`` serve values that are not model columns.
     ``snapadmin.theme_i18n``
         Catalog entries for the Unfold theme's own interface strings, which
         ``django-unfold`` ships untranslated — without them a themed admin renders
@@ -457,7 +464,7 @@ unless noted. The families: ``SNAPADMIN_REST_API_*`` / ``SNAPADMIN_API_*``
 ``SNAPADMIN_API_ACTION_PERMISSIONS`` for a project's own viewset actions), ``SNAPADMIN_GRAPHQL_*``,
 ``SNAPADMIN_SWAGGER_ENABLED``, ``SNAPADMIN_TOKEN_ADMIN_ENABLED`` (whether the
 API-token admin is offered; unset follows REST/GraphQL), ``SNAPADMIN_ES_*`` (Elasticsearch routing and
-fallback), ``SNAPADMIN_BACKUP_*``, ``SNAPADMIN_RESTORE_SNAPSHOT_*``
+fallback), ``SNAPADMIN_SEARCH_BACKEND``, ``SNAPADMIN_BACKUP_*``, ``SNAPADMIN_RESTORE_SNAPSHOT_*``
 (the pre-restore safety net), ``SNAPADMIN_ERROR_*`` and
 ``SNAPADMIN_HEALTH_ALERT_*`` / ``SNAPADMIN_ALERT_*`` (monitoring and alert
 delivery), ``SNAPADMIN_HEARTBEAT_*`` / ``SNAPADMIN_HEALTH_CELERY_PROBE``,
@@ -494,7 +501,8 @@ for commercial use. ``pip install django-snapadmin[<extra>]``:
 ``SNAPADMIN_REST_API_ENABLED`` / ``SNAPADMIN_SWAGGER_ENABLED`` is on; both default
 to off since 1.0), ``graphql`` (graphene-django — ``SNAPADMIN_GRAPHQL_ENABLED``,
 also off by default, independent of ``api``),
-``theme`` (Unfold UI), ``elasticsearch``, ``celery``, ``backup`` (SFTP),
+``theme`` (Unfold UI), ``elasticsearch``, ``opensearch`` (the same search on
+OpenSearch, with ``SNAPADMIN_SEARCH_BACKEND``), ``celery``, ``backup`` (SFTP),
 ``age`` (pyrage, for encrypted backups — ``SNAPADMIN_BACKUP_AGE_RECIPIENTS``),
 ``s3`` (boto3, for S3-compatible offsite backups — ``SNAPADMIN_BACKUP_S3_*``),
 ``extra-settings``, ``wysiwyg`` (CKEditor 5 — GPL/commercial, hence optional),

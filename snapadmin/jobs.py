@@ -240,7 +240,7 @@ class SnapReindexJob(SnapJobBase):
 
 
 class SnapImportJob(SnapJobBase):
-    """A background CSV / NDJSON import of rows into a model, mirroring
+    """A background CSV / NDJSON / XLSX import of rows into a model, mirroring
     :class:`SnapExportJob`'s architecture for the opposite direction.
 
     Created via ``manage.py snapadmin_import``; the runner in
@@ -264,6 +264,7 @@ class SnapImportJob(SnapJobBase):
     class Format(models.TextChoices):
         CSV = "csv", "CSV"
         JSON = "json", "JSON"
+        XLSX = "xlsx", "XLSX"
 
     class OnConflict(models.TextChoices):
         # The default is FAIL, deliberately — see snapadmin.importing's module
@@ -299,6 +300,20 @@ class SnapImportJob(SnapJobBase):
     )
     csv_delimiter = models.CharField(
         max_length=1, blank=True, default="", verbose_name=_("CSV Delimiter")
+    )
+    decimal_comma = models.BooleanField(default=False, verbose_name=_("Decimal Comma"))
+    xlsx_sheet = models.CharField(
+        max_length=31, blank=True, default="", verbose_name=_("XLSX Sheet")
+    )
+    find_existing = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name=_("Find Existing"),
+        help_text=_(
+            "Name of the duplicate hook this job was started with. A record only: it is "
+            "never imported from the database."
+        ),
     )
     # A field name or list of field names; blank resolves the default at run time
     # (the model's first unique=True field, or the pk if the file carries it).

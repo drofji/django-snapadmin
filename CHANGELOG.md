@@ -12,7 +12,7 @@ the `0.x` beta series.
 
 ## Unreleased
 
-Upgrading: run `migrate` (`snapadmin.0009` adds three columns).
+Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 
 ### Breaking
 - `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
@@ -51,6 +51,11 @@ Upgrading: run `migrate` (`snapadmin.0009` adds three columns).
   reads the alert body from `text`.
 
 ### Added
+- Import: `.xlsx` files (`--sheet`), `--decimal-comma`, and a `find_existing(model, row)` duplicate hook
+  (`--find-existing`). New `start_import` / `run_import_job` parameters are optional.
+- `encrypt_value` / `decrypt_value` and `Keyset.from_secret` for encrypting values outside model columns.
+- OpenSearch backend: `SNAPADMIN_SEARCH_BACKEND = "opensearch"` (default `"elasticsearch"`) with the
+  `[opensearch]` extra. The `ELASTICSEARCH_*` settings serve both; new check `snapadmin.E036`.
 - API tokens can be bound to one tenant: `APIToken.tenant_id`, `SNAPADMIN_TOKEN_TENANT_RESOLVER`.
 - `admin_read_only` also takes a collection of `"add"`, `"change"`, `"delete"`; invalid is `snapadmin.E035`.
 - `limits.release()`, `limits.reset()`, `limits.login_unlock()` and `manage.py snapadmin_login_unlock`.
@@ -107,6 +112,8 @@ Upgrading: run `migrate` (`snapadmin.0009` adds three columns).
 - Opt-in failed-login limits.
 
 ### Fixed
+- The dashboard and health-check pings ignored `ELASTICSEARCH_KWARGS` and the client factory, so a
+  secured cluster showed as offline.
 - Unfold is recognised from any `AppConfig` path, and a user model importing SnapAdmin keeps the theme.
 - Fixed-window quotas longer than the cache's default timeout, and concurrency slots, no longer expire
   early on database and file caches.

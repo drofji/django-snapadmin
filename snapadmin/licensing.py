@@ -116,6 +116,7 @@ _CURATED: tuple[LicenseInfo, ...] = (
     LicenseInfo("graphene-django", "MIT", extra="graphql"),
     LicenseInfo("django-unfold", "MIT", extra="theme"),
     LicenseInfo("elasticsearch", "Apache-2.0", extra="elasticsearch"),
+    LicenseInfo("opensearch-py", "Apache-2.0", extra="opensearch"),
     LicenseInfo("celery", "BSD-3-Clause", extra="celery"),
     LicenseInfo("django-celery-beat", "BSD-3-Clause", extra="celery"),
     LicenseInfo("django-celery-results", "BSD-3-Clause", extra="celery"),

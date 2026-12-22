@@ -522,6 +522,7 @@ urlpatterns = [
     <tr><td><code>graphql</code></td><td><code>django-snapadmin[graphql]</code></td><td><code>graphene-django</code></td><td>The generated GraphQL schema — <strong>off by default</strong>, needed once you set <code>SNAPADMIN_GRAPHQL_ENABLED</code> to <code>True</code>, independent of <code>api</code></td></tr>
     <tr><td><code>theme</code></td><td><code>django-snapadmin[theme]</code></td><td><code>django-unfold</code></td><td>Unfold-themed admin UI (falls back to Django's built-in admin without it)</td></tr>
     <tr><td><code>elasticsearch</code></td><td><code>django-snapadmin[elasticsearch]</code></td><td><code>elasticsearch</code> (<code>&gt;=8,&lt;9</code>)</td><td>Full-text search / <code>ES_ONLY</code> / <code>DUAL</code> models — against an <strong>Elasticsearch 8.x</strong> server</td></tr>
+    <tr><td><code>opensearch</code></td><td><code>django-snapadmin[opensearch]</code></td><td><code>opensearch-py</code> (<code>&gt;=2.8,&lt;4</code>)</td><td>The same search features on <strong>OpenSearch</strong> (<a href="#opensearch"><code>SNAPADMIN_SEARCH_BACKEND = "opensearch"</code></a>)</td></tr>
     <tr><td><code>celery</code></td><td><code>django-snapadmin[celery]</code></td><td><code>celery</code>, <code>django-celery-beat</code>, <code>django-celery-results</code></td><td>Background tasks (async export, GDPR purge, digests, backups)</td></tr>
     <tr><td><code>backup</code></td><td><code>django-snapadmin[backup]</code></td><td><code>paramiko</code></td><td>SFTP offsite database backups (LGPL)</td></tr>
     <tr><td><code>age</code></td><td><code>django-snapadmin[age]</code></td><td><code>pyrage</code></td><td>AGE-encrypted backups (MIT — <code>SNAPADMIN_BACKUP_AGE_RECIPIENTS</code>; or skip this extra and use the <code>age</code> CLI instead)</td></tr>
@@ -2596,6 +2597,27 @@ class Stock(EsMirrorMixin, models.Model):
     <tr><td><code>snapadmin.E034</code></td><td>Error</td><td>A concrete <code>EsMirrorMixin</code> model is not registered with <code>@snap_model</code></td></tr>
   </table>
 
+  <h3 id="opensearch">OpenSearch instead of Elasticsearch</h3>
+  <p>Everything in this section also works on OpenSearch. Install the extra and pick the backend:</p>
+  <pre><code>pip install "django-snapadmin[opensearch]"
+
+SNAPADMIN_SEARCH_BACKEND = "opensearch"   # default: "elasticsearch"
+ELASTICSEARCH_ENABLED = True              # the ELASTICSEARCH_* settings serve both backends
+ELASTICSEARCH_URL = "http://localhost:9200"
+ELASTICSEARCH_KWARGS = {"basic_auth": ("admin", "…"), "request_timeout": 10}</code></pre>
+  <ul>
+    <li><code>request_timeout</code> and <code>basic_auth</code> are passed on as <code>timeout</code> and
+    <code>http_auth</code>. <code>api_key</code>, <code>bearer_auth</code> and <code>cloud_id</code> raise
+    <code>ImproperlyConfigured</code>, because the OpenSearch client would silently ignore them and connect
+    without credentials. Use <code>http_auth</code>, <code>headers</code>, or
+    <code>SNAPADMIN_ES_CLIENT_FACTORY</code> (AWS request signing). A factory that returns an
+    <code>OpenSearch</code> client is recognised without the setting.</li>
+    <li>Automatic mapping (<code>es_auto_mapping</code>) uses only types both servers have. A type you write
+    into <code>es_mapping</code> yourself must exist in OpenSearch.</li>
+    <li><code>snapadmin.E036</code> (error): an unknown <code>SNAPADMIN_SEARCH_BACKEND</code>, or
+    <code>"opensearch"</code> switched on without <code>opensearch-py</code> and without a client factory.</li>
+  </ul>
+
   <h3>Enable Elasticsearch</h3>
   <p>Add to your <code>settings.py</code> (or set via env vars):</p>
   <pre><code>ELASTICSEARCH_ENABLED = True   # False by default — ES is completely skipped when False
@@ -4476,6 +4498,26 @@ python manage.py snapadmin_encrypt_fields --reindex --apply   # rebuild blind-in
   <p><strong>Dropping a key is irreversible.</strong> A key can only leave the keyset once no row
   still names it. <code>--rotate</code> is what makes that true; there is no way back afterwards.</p>
 
+  <h3 id="encryption-values">Values that are not model columns</h3>
+  <p><code>encrypt_value(text, *, aad, keyset=None)</code> and <code>decrypt_value(token, *, aad, keyset=None)</code>
+  from <code>snapadmin.encryption</code> protect a token in a cache or a secret in a JSON document.
+  <code>aad</code> names what the value is for and must match on reading; it cannot be blank. The binding is
+  prefixed with <code>snapadmin.value:</code>, so such a token cannot be moved into an encrypted column or
+  back. <code>keyset</code> defaults to the project's keyset.</p>
+  <pre><code>from snapadmin.encryption import Keyset, decrypt_value, encrypt_value
+
+token = encrypt_value("s3cret", aad="webhook:42")
+decrypt_value(token, aad="webhook:42")
+
+keyset = Keyset.from_secret("reports", os.environ["REPORT_PASSPHRASE"])  # build once, reuse
+token = encrypt_value("s3cret", aad="report:7", keyset=keyset)</code></pre>
+  <p>Values already written with <code>encrypt()</code> are read with <code>decrypt()</code>, and column values
+  with <code>decrypt(token, aad=aad_for(app_label, model_name, field_name))</code>.
+  <code>Keyset.from_secret(name, secret)</code> derives one key with scrypt. It is slow on purpose. Another
+  name or secret is another key. The secret needs 16 characters and must not be <code>SECRET_KEY</code>.
+  Rotate with <code>Keyset.build((*new.keys, *old.keys), source=KeySource.SECRET)</code>. Where a random key
+  can be stored, prefer <code>generate_key()</code>.</p>
+
   <h2 id="encryption-keys">Keys and rotation</h2>
   <h3>Generating a key</h3>
   <pre><code>python manage.py snapadmin_encryption_key            # the first key
@@ -5342,7 +5384,7 @@ def read_from_shard_2():
   <!-- ── Bulk Import ───────────────────────────────────────────────────────── -->
   <h2 id="bulk-import">📥 Bulk Import</h2>
   <p>The write-side counterpart to async export, mirroring its architecture (chunking, progress,
-  resumability) for the opposite direction: reading rows from a CSV or NDJSON file into a model, via
+  resumability) for the opposite direction: reading rows from a CSV, NDJSON or XLSX file into a model, via
   <code>manage.py snapadmin_import</code> and a <code>SnapImportJob</code> (see
   <code>snapadmin.importing</code> for the full contract).</p>
   <pre><code>python manage.py snapadmin_import --model demo.Product --file products.csv
@@ -5358,8 +5400,31 @@ python manage.py snapadmin_import --model demo.Product --file products.csv --res
   <pre><code>python manage.py snapadmin_import --model demo.Product --file p.csv --encoding cp1252 --delimiter ";"</code></pre>
   <p>In code: <code>start_import(..., encoding="cp1252", delimiter=";")</code>. Both default to
   <code>None</code> (detect), are stored on the job and reused by <code>--resume</code> (a different value is
-  an error), and are refused for NDJSON. Decimal commas are <strong>not</strong> converted:
-  <code>1,50</code> is not read as <code>1.50</code>.</p>
+  an error), and are refused for other formats.</p>
+  <p id="import-xlsx"><strong>XLSX.</strong> With <code>django-snapadmin[xlsx]</code> a <code>.xlsx</code>
+  file imports like a CSV file; the first row is the header. A workbook with several visible sheets needs
+  <code>--sheet NAME</code> (default: the only visible one). Numbers and dates keep their type, naive dates
+  get the current time zone, an error cell (<code>#N/A</code>) fails its row, and a formula with no stored
+  result fails the run (open and save the file in Excel or LibreOffice). Excel itself drops leading zeros
+  from numbers, so format such columns as text. An <code>.xlsx</code> file is a zip archive: import files
+  from trusted sources only.</p>
+  <p id="import-decimal-comma"><strong>Decimal commas.</strong> Off by default: <code>1,50</code> is not read
+  as <code>1.50</code>. With <code>--decimal-comma</code> (CSV and XLSX text cells in decimal, float and
+  integer columns) <code>1.234,50</code> is read as 1234.50; digits may be grouped by <code>.</code>, space or
+  <code>'</code>, one kind per value. Anything else, such as <code>1.5</code>, fails the row.</p>
+  <p id="import-find-existing"><strong>Own duplicate rule.</strong> <code>find_existing(model, row)</code>
+  replaces the natural key: it gets a copy of the raw <code>{column: value}</code> row and returns an instance
+  or <code>None</code>. The instance is re-read under the job's tenant, and a row the import may not reach
+  fails. An exception in the hook fails that row and reports the exception type only. Default: no hook.</p>
+  <pre><code># shop/importers.py
+def find_product_by_name(model, row):
+    return model.objects.filter(name__iexact=row["name"].strip()).first()</code></pre>
+  <pre><code>python manage.py snapadmin_import --model demo.Product --file p.xlsx --sheet Products \
+    --decimal-comma --on-conflict update --find-existing shop.importers.find_product_by_name</code></pre>
+  <p>In code pass <code>sheet=</code>, <code>decimal_comma=True</code> and <code>find_existing=</code> to
+  <code>start_import()</code>, and the same <code>find_existing</code> to <code>run_import_job()</code>. The job
+  records the hook's name only; it is never imported from the database. <code>--resume</code> keeps all three
+  and refuses a different value.</p>
   <ul>
     <li><strong>Column mapping</strong> is header-name matching by default (case/whitespace/underscore-
     insensitive, against both the field name and its <code>verbose_name</code>), plus an optional
@@ -5753,6 +5818,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>ELASTICSEARCH_ENABLED</code></td><td><code>False</code></td><td>Enable ES integration; when <code>False</code> all models fall back to <code>DB_ONLY</code></td></tr>
     <tr><td><code>ELASTICSEARCH_URL</code></td><td><code>http://elasticsearch:9200</code></td><td>Elasticsearch cluster URL</td></tr>
     <tr><td><code>ELASTICSEARCH_KWARGS</code></td><td><code>{request_timeout: 5}</code></td><td>Extra kwargs merged into the <code>Elasticsearch(...)</code> client</td></tr>
+    <tr><td><code>SNAPADMIN_SEARCH_BACKEND</code></td><td><code>"elasticsearch"</code></td><td><code>"elasticsearch"</code> or <code>"opensearch"</code> (<a href="#opensearch">OpenSearch</a>); any other value is <code>snapadmin.E036</code></td></tr>
     <tr><td><code>SNAPADMIN_ES_CLIENT_FACTORY</code></td><td>—</td><td>Dotted path to a zero-arg callable returning a custom ES client</td></tr>
     <tr><td><code>SNAPADMIN_ES_QUERY_ROUTING</code></td><td><code>True</code></td><td>Route <code>?search=</code> on <code>DUAL</code> models to Elasticsearch</td></tr>
     <tr><td><code>SNAPADMIN_ES_SEARCH_LIMIT</code></td><td><code>1000</code></td><td>Max hits fetched from ES per routed search</td></tr>
@@ -7100,7 +7166,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E035</code> and
+    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E036</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

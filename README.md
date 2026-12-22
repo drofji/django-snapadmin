@@ -430,7 +430,7 @@ brings Django, structlog and nh3 — enough for the generated admin, because **t
 GraphQL are off by default**. Everything else is an extra, and the base install carries only
 permissive licences:
 
-`api` · `graphql` · `theme` (Unfold) · `elasticsearch` (8.x) · `celery` · `backup` (SFTP) · `s3` ·
+`api` · `graphql` · `theme` (Unfold) · `elasticsearch` (8.x) · `opensearch` · `celery` · `backup` (SFTP) · `s3` ·
 `age` (encrypted backups) · `encryption` (encrypted fields) · `xlsx` · `extra-settings` ·
 `autocomplete-filter` (LGPL) · `wysiwyg` (**bundles CKEditor 5, GPL-or-commercial**) · `all`
 

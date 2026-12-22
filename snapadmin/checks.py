@@ -30,6 +30,7 @@ from snapadmin.conf import (
     REST_API_ENABLED_DEFAULT,
     get_setting,
 )
+from snapadmin.es.backend import client_class, search_backend
 from snapadmin.limits import DEFAULT_LOGIN_LIMITS, _login_limits_problem
 from snapadmin.registry import (
     get_model_meta,
@@ -2382,6 +2383,25 @@ def check_es_mirror_models(app_configs, **kwargs) -> list[CheckMessage]:
     return errors
 
 
+def check_search_backend(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E036``: the configured search backend cannot be used.
+
+    An unknown ``SNAPADMIN_SEARCH_BACKEND``, or ``"opensearch"`` switched on
+    without opensearch-py and without a client factory of the project's own.
+    """
+    try:
+        backend = search_backend()
+        if (
+            backend == "opensearch"
+            and getattr(settings, "ELASTICSEARCH_ENABLED", False)
+            and not conf.get_setting("SNAPADMIN_ES_CLIENT_FACTORY", None)
+        ):
+            client_class()
+    except ImproperlyConfigured as exc:
+        return [Error(str(exc), id="snapadmin.E036")]
+    return []
+
+
 def check_es_mapping_present(app_configs, **kwargs) -> list[CheckMessage]:
     """Refuse an Elasticsearch mirror that would index nothing but the id (``E026``).
 
@@ -3360,6 +3380,7 @@ ALL_CHECKS = [
     check_encrypted_fields_not_indexed,
     check_es_mapping_present,
     check_es_mirror_models,
+    check_search_backend,
     check_extra_settings_admin_app,
     check_snap_model_manager_shadowing,
     check_backup_configured_but_disabled,

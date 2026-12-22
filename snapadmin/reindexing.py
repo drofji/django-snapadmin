@@ -46,6 +46,7 @@ from typing import Callable, Iterable, Iterator, cast
 
 from django.utils import timezone
 
+from snapadmin.es.backend import bulk_helpers
 from snapadmin.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -109,7 +110,7 @@ def _bulk_index(es, actions, *, parallel: int, chunk_size: int) -> tuple[int, li
     Both run with ``raise_on_error=False`` so a rejected document is reported,
     not raised — the caller records the count and the job still completes.
     """
-    from elasticsearch import helpers
+    helpers = bulk_helpers(es)
 
     if parallel and parallel > 1:
         indexed, errors = 0, []

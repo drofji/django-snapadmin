@@ -1,7 +1,7 @@
 """
 snapadmin/importing.py
 
-CSV / NDJSON import, the write-side counterpart to :mod:`snapadmin.exporting`.
+CSV / NDJSON / XLSX import, the write-side counterpart to :mod:`snapadmin.exporting`.
 
 The export side is complete — jobs, formats, streaming, resumability,
 pluggable sources — and this module mirrors that architecture for the
@@ -24,7 +24,8 @@ have chosen differently by reading the code):
    tuple of field names. Left unset it defaults to the model's first
    ``unique=True`` field, or the primary key if the import file actually
    carries a mapped column for it; with neither, there is no way to detect a
-   duplicate and every row is a create.
+   duplicate and every row is a create. A ``find_existing(model, row)`` hook
+   replaces the key; what it returns is re-read under the job's tenant.
 3. **On a duplicate hit:** ``on_conflict`` is ``"fail"`` (the default),
    ``"skip"`` or ``"update"``. **The default is "fail"** — an import that
    silently overwrites production rows because nobody passed a flag is the
@@ -78,18 +79,21 @@ from __future__ import annotations
 import codecs
 import contextlib
 import csv
+import datetime
 import io
 import itertools
 import json
 import os
 import re
 from itertools import islice
-from typing import Any, Iterator, Literal, TypedDict, Union
+from typing import Any, Callable, Iterator, Literal, TypedDict, Union
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
+from snapadmin import xlsx_reader
 from snapadmin.conf import get_setting
 from snapadmin.es.errors import SnapEsUnavailable
 from snapadmin.exporting import export_dir, get_export_storage
@@ -119,6 +123,7 @@ _FORMAT_BY_EXTENSION = {
     ".json": "json",
     ".ndjson": "json",
     ".jsonl": "json",
+    ".xlsx": "xlsx",
 }
 
 
@@ -138,7 +143,7 @@ def import_chunk_size() -> int:
 
 
 def guess_import_format(file_path: str) -> str:
-    """Infer ``"csv"``/``"json"`` from ``file_path``'s extension.
+    """Infer ``"csv"``/``"json"``/``"xlsx"`` from ``file_path``'s extension.
 
     Raises :class:`SnapImportError` for an extension this module does not
     recognise — the caller must pass ``import_format`` explicitly rather than
@@ -149,7 +154,7 @@ def guess_import_format(file_path: str) -> str:
     if fmt is None:
         raise SnapImportError(
             f"Can't infer an import format from {file_path!r} — pass --format explicitly "
-            f"(one of: csv, json)."
+            f"(one of: csv, json, xlsx)."
         )
     return fmt
 
@@ -258,7 +263,12 @@ def _open_csv(file_path: str, encoding: str, delimiter: str) -> Iterator[tuple]:
 
 
 def read_header(
-    file_path: str, import_format: str, *, encoding: str = "", delimiter: str = ""
+    file_path: str,
+    import_format: str,
+    *,
+    encoding: str = "",
+    delimiter: str = "",
+    sheet: str = "",
 ) -> list[str]:
     """Return the column names of ``file_path`` without reading the whole file.
 
@@ -278,11 +288,22 @@ def read_header(
                     continue
                 return list(json.loads(line).keys())
         return []
-    raise SnapImportError(f"Unknown import format {import_format!r} (expected 'csv' or 'json').")
+    if import_format == "xlsx":
+        return xlsx_reader.read_header(file_path, sheet)
+    raise SnapImportError(_unknown_format(import_format))
+
+
+def _unknown_format(import_format: str) -> str:
+    return f"Unknown import format {import_format!r} (expected 'csv', 'json' or 'xlsx')."
 
 
 def iter_input_rows(
-    file_path: str, import_format: str, *, encoding: str = "", delimiter: str = ""
+    file_path: str,
+    import_format: str,
+    *,
+    encoding: str = "",
+    delimiter: str = "",
+    sheet: str = "",
 ) -> Iterator[dict]:
     """Yield each data row of ``file_path`` as a ``{column: raw_value}`` dict."""
     if import_format == "csv":
@@ -297,7 +318,10 @@ def iter_input_rows(
                     continue
                 yield json.loads(line)
         return
-    raise SnapImportError(f"Unknown import format {import_format!r} (expected 'csv' or 'json').")
+    if import_format == "xlsx":
+        yield from xlsx_reader.iter_rows(file_path, sheet)
+        return
+    raise SnapImportError(_unknown_format(import_format))
 
 
 def resolve_column_map(
@@ -434,7 +458,7 @@ def check_write_surface(model, field_names: set[str], *, requested_by=None) -> N
         )
 
 
-def _coerce(field, raw: Any) -> Any:
+def _coerce(field, raw: Any, *, decimal_comma: bool = False, xlsx: bool = False) -> Any:
     """One column value -> the Python value ``field.attname`` accepts.
 
     A blank string against a nullable field becomes ``None`` (the common CSV
@@ -442,7 +466,12 @@ def _coerce(field, raw: Any) -> Any:
     ``to_python()``, so a genuinely malformed value raises the same
     ``ValidationError`` ``full_clean()`` would — caught by the per-row loop,
     never a parallel validation layer (rule 4).
+
+    A typed spreadsheet cell is prepared first where ``to_python()`` alone would
+    lose or distort it, and an Excel error cell is refused.
     """
+    if isinstance(raw, xlsx_reader.CellError):
+        raise ValidationError(f"The cell holds the spreadsheet error {raw.code}.")
     if raw == "" and field.null:
         return None
     if isinstance(field, models.BooleanField) and isinstance(raw, str):
@@ -453,6 +482,24 @@ def _coerce(field, raw: Any) -> Any:
             return True
         if token in _FALSE_TOKENS:
             return False
+    numeric = isinstance(field, (models.DecimalField, models.FloatField, models.IntegerField))
+    if decimal_comma and numeric and isinstance(raw, str):
+        raw = _from_decimal_comma(raw)
+    if xlsx and isinstance(raw, float):
+        if isinstance(field, models.IntegerField) and not raw.is_integer():
+            # int() would silently cut the fraction off.
+            raise ValidationError("The cell is not a whole number.")
+        if isinstance(field, models.DecimalField):
+            # 15 significant digits is what Excel itself keeps; the binary float
+            # would otherwise bring more decimal places than the cell shows.
+            raw = format(raw, ".15g")
+    if (
+        isinstance(field, models.DateTimeField)
+        and isinstance(raw, datetime.datetime)
+        and settings.USE_TZ
+        and timezone.is_naive(raw)
+    ):
+        return timezone.make_aware(raw)
     return field.to_python(raw)
 
 
@@ -460,13 +507,40 @@ def _coerce(field, raw: Any) -> Any:
 _TRUE_TOKENS = frozenset({"true", "t", "yes", "y", "on", "1"})
 _FALSE_TOKENS = frozenset({"false", "f", "no", "n", "off", "0"})
 
+#: A space, no-break space or narrow no-break space between two digits.
+_GROUP_SPACE = re.compile("(?<=[0-9])[ \u00a0\u202f](?=[0-9])")
+#: ``1.234.567,89``: groups of three with one separator throughout, or no groups.
+_DECIMAL_COMMA = re.compile(
+    r"[+-]?(?:[0-9]{1,3}(?P<sep>[. '])[0-9]{3}(?:(?P=sep)[0-9]{3})*|[0-9]+)(?:,[0-9]+)?"
+)
 
-def _build_field_values(model, column_map: dict[str, str], row: dict) -> dict[str, Any]:
+
+def _from_decimal_comma(text: str) -> str:
+    """``"1.234,50"`` -> ``"1234.50"``. Anything ambiguous is refused, never guessed."""
+    candidate = _GROUP_SPACE.sub(" ", text.strip())
+    match = _DECIMAL_COMMA.fullmatch(candidate)
+    if match is None:
+        raise ValidationError("Not a number in decimal-comma notation (e.g. 1.234,50).")
+    if match["sep"]:
+        candidate = candidate.replace(match["sep"], "")
+    return candidate.replace(",", ".")
+
+
+def _build_field_values(
+    model,
+    column_map: dict[str, str],
+    row: dict,
+    *,
+    decimal_comma: bool = False,
+    xlsx: bool = False,
+) -> dict[str, Any]:
     fields_by_name = {f.name: f for f in model._meta.fields}
     values: dict[str, Any] = {}
     for column, field_name in column_map.items():
         field = fields_by_name[field_name]
-        values[field.attname] = _coerce(field, row.get(column))
+        values[field.attname] = _coerce(
+            field, row.get(column), decimal_comma=decimal_comma, xlsx=xlsx
+        )
     return values
 
 
@@ -487,6 +561,33 @@ def _natural_key_values(
     return values
 
 
+class _RowRefused(Exception):
+    """One row the ``find_existing`` hook could not settle."""
+
+
+def _hook_name(hook: Callable) -> str:
+    """``module.qualname`` of a hook, as recorded on the job."""
+    described: Any = hook if hasattr(hook, "__qualname__") else type(hook)
+    return f"{described.__module__}.{described.__qualname__}"[:255]
+
+
+def _find_with_hook(model, hook: Callable, row: dict):
+    """The row ``hook`` points at, re-read so that only a visible one is touched."""
+    try:
+        result = hook(model, dict(row))
+    except Exception as exc:
+        # The type only: an exception's text may quote the row or another one.
+        raise _RowRefused(f"find_existing raised {type(exc).__name__}.") from exc
+    if result is None:
+        return None
+    if not isinstance(result, model):
+        raise _RowRefused(f"find_existing must return a {model._meta.label} or None.")
+    visible = model.objects.filter(pk=result.pk).first()
+    if visible is None:
+        raise _RowRefused("find_existing returned a row this import may not reach.")
+    return visible
+
+
 def _message_dict(exc: ValidationError) -> dict[str, list[str]]:
     if hasattr(exc, "message_dict"):
         return {k: list(v) for k, v in exc.message_dict.items()}
@@ -500,6 +601,10 @@ def _process_row(
     on_conflict: str,
     row_number: int,
     row: dict,
+    *,
+    decimal_comma: bool = False,
+    xlsx: bool = False,
+    find_existing: Callable | None = None,
 ) -> dict:
     """Process one row to completion. Never raises — every failure mode
     becomes a ``"failed"`` report entry so one bad row can't abort the run.
@@ -513,8 +618,24 @@ def _process_row(
 
     try:
         with transaction.atomic():
-            key_values = _natural_key_values(natural_key, column_map, row) if natural_key else None
-            existing = model.objects.filter(**key_values).first() if key_values else None
+            key_values = None
+            if find_existing is not None:
+                existing = _find_with_hook(model, find_existing, row)
+            else:
+                if natural_key:
+                    key_values = _natural_key_values(natural_key, column_map, row)
+                if key_values and (decimal_comma or xlsx):
+                    # A blank stays raw: coerced to NULL it would match NULL rows.
+                    fields_by_name = {f.name: f for f in model._meta.fields}
+                    key_values = {
+                        name: value
+                        if value == ""
+                        else _coerce(
+                            fields_by_name[name], value, decimal_comma=decimal_comma, xlsx=xlsx
+                        )
+                        for name, value in key_values.items()
+                    }
+                existing = model.objects.filter(**key_values).first() if key_values else None
 
             if existing is not None:
                 if on_conflict == SnapImportJob.OnConflict.FAIL:
@@ -525,20 +646,26 @@ def _process_row(
                         "errors": {
                             "__all__": [
                                 f"Duplicate key {key_values!r} matches existing pk={existing.pk!r}."
+                                if find_existing is None
+                                else f"Duplicate row: find_existing matched pk={existing.pk!r}."
                             ]
                         },
                     }
                 if on_conflict == SnapImportJob.OnConflict.SKIP:
                     return {"row": row_number, "action": "skipped", "pk": existing.pk, "errors": {}}
                 # on_conflict == "update"
-                values = _build_field_values(model, column_map, row)
+                values = _build_field_values(
+                    model, column_map, row, decimal_comma=decimal_comma, xlsx=xlsx
+                )
                 for attname, value in values.items():
                     setattr(existing, attname, value)
                 existing.full_clean()
                 existing.save()
                 return {"row": row_number, "action": "updated", "pk": existing.pk, "errors": {}}
 
-            values = _build_field_values(model, column_map, row)
+            values = _build_field_values(
+                model, column_map, row, decimal_comma=decimal_comma, xlsx=xlsx
+            )
             if is_tenant_scoped(model):
                 # check_write_surface already refused a column mapped to the
                 # tenant field itself — this is the only door a new row's
@@ -558,7 +685,7 @@ def _process_row(
             return {"row": row_number, "action": "created", "pk": instance.pk, "errors": {}}
     except ValidationError as exc:
         return {"row": row_number, "action": "failed", "pk": None, "errors": _message_dict(exc)}
-    except (ValueError, TypeError, IntegrityError, SnapEsUnavailable) as exc:
+    except (_RowRefused, ValueError, TypeError, IntegrityError, SnapEsUnavailable) as exc:
         return {
             "row": row_number,
             "action": "failed",
@@ -623,6 +750,9 @@ def start_import(
     tenant: Any = None,
     encoding: str | None = None,
     delimiter: str | None = None,
+    sheet: str | None = None,
+    decimal_comma: bool | None = None,
+    find_existing: Callable | None = None,
 ):
     """Create (or, with ``resume``, reuse) a :class:`SnapImportJob` for ``model``.
 
@@ -643,8 +773,15 @@ def start_import(
     CSV files are read as UTF-8 (UTF-16 when the file has its BOM) and the
     delimiter is detected from the header line: comma, semicolon, tab or pipe.
     ``encoding`` and ``delimiter`` replace both; they are kept on the job, and a
-    resume with a different value is refused. Numbers with a decimal comma are
-    not converted.
+    resume with a different value is refused.
+
+    ``sheet`` names the worksheet of an XLSX file (needed when it has several
+    visible ones). ``decimal_comma=True`` reads ``1.234,50`` as 1234.50 in CSV
+    and XLSX text cells of number fields. ``find_existing(model, row)`` replaces
+    the natural key: it returns the instance the row duplicates, or ``None``;
+    pass the same callable to :func:`run_import_job`. All three are kept on the
+    job, an omitted one keeps the job's value on resume, and a different one is
+    refused.
     """
     from snapadmin.models import SnapImportJob
 
@@ -654,6 +791,11 @@ def start_import(
         options["csv_encoding"] = _csv_encoding(encoding)
     if delimiter is not None:
         options["csv_delimiter"] = _csv_delimiter(delimiter)
+    if sheet is not None:
+        options["xlsx_sheet"] = sheet
+    if find_existing is not None and natural_key:
+        raise SnapImportError("Pass either natural_key or find_existing, not both.")
+    hook_name = "" if find_existing is None else _hook_name(find_existing)
     source_name = os.path.basename(file_path)
 
     if resume:
@@ -666,26 +808,10 @@ def start_import(
             .first()
         )
         if existing is not None:
-            _refuse_options_for(existing.import_format, options)
-            # A job that wrote rows before it could record these was read as
-            # UTF-8 with commas, and has to go on that way.
-            legacy = {"csv_encoding": "utf-8", "csv_delimiter": ","}
-            for name, value in options.items():
-                stored = getattr(existing, name) or (
-                    legacy[name] if existing.processed_rows else ""
-                )
-                if stored and stored != value:
-                    raise SnapImportError(
-                        f"Cannot resume with {name.removeprefix('csv_')} {value!r}: this job "
-                        f"reads the file with {stored!r}."
-                    )
-                setattr(existing, name, value)
-            existing.status = SnapImportJob.Status.PENDING
-            existing.error = ""
-            existing.save(update_fields=["status", "error", *options])
+            _resume_job(existing, options, decimal_comma, hook_name)
             return existing
 
-    _refuse_options_for(fmt, options)
+    _refuse_options_for(fmt, options, decimal_comma)
     tenant_id = ""
     if is_tenant_scoped(model):
         if tenant is None:
@@ -711,13 +837,59 @@ def start_import(
         on_conflict=on_conflict,
         requested_by=requested_by,
         tenant_id=tenant_id,
+        decimal_comma=bool(decimal_comma),
+        find_existing=hook_name,
         **options,
     )
 
 
-def _refuse_options_for(import_format: str, options: dict[str, str]) -> None:
-    if options and import_format != "csv":
+def _resume_job(existing, options: dict[str, str], decimal_comma, hook_name: str) -> None:
+    """Reset ``existing`` to pending, refusing an option that differs from its own."""
+    from snapadmin.models import SnapImportJob
+
+    _refuse_options_for(existing.import_format, options, decimal_comma)
+    if decimal_comma is not None:
+        if decimal_comma != existing.decimal_comma and (
+            existing.processed_rows or existing.decimal_comma
+        ):
+            raise SnapImportError(
+                f"Cannot resume with decimal_comma={decimal_comma}: this job reads the "
+                f"file with decimal_comma={existing.decimal_comma}."
+            )
+        existing.decimal_comma = decimal_comma
+    if hook_name:
+        recorded = existing.find_existing
+        if (recorded or existing.processed_rows) and recorded != hook_name:
+            raise SnapImportError(
+                f"Cannot resume with find_existing {hook_name!r}: this job finds "
+                f"duplicates with {recorded or 'its natural key'!r}."
+            )
+        existing.find_existing = hook_name
+    # A job that wrote rows before it could record these was read as
+    # UTF-8 with commas, and has to go on that way.
+    legacy = {"csv_encoding": "utf-8", "csv_delimiter": ","}
+    for name, value in options.items():
+        stored = getattr(existing, name) or (legacy[name] if existing.processed_rows else "")
+        if stored and stored != value:
+            raise SnapImportError(
+                f"Cannot resume with {name.partition('_')[2]} {value!r}: this job "
+                f"reads the file with {stored!r}."
+            )
+        setattr(existing, name, value)
+    existing.status = SnapImportJob.Status.PENDING
+    existing.error = ""
+    existing.save(update_fields=["status", "error", "decimal_comma", "find_existing", *options])
+
+
+def _refuse_options_for(
+    import_format: str, options: dict[str, str], decimal_comma: bool | None
+) -> None:
+    if import_format != "csv" and {"csv_encoding", "csv_delimiter"} & options.keys():
         raise SnapImportError("encoding and delimiter apply to CSV files only.")
+    if import_format != "xlsx" and "xlsx_sheet" in options:
+        raise SnapImportError("sheet applies to XLSX files only.")
+    if decimal_comma and import_format == "json":
+        raise SnapImportError("decimal_comma applies to CSV and XLSX files only.")
 
 
 class _ImportCounts(TypedDict):
@@ -755,7 +927,12 @@ _ImportSummary = Union[_ImportFinished, _ImportCancelled, _ImportFailed, _Import
 
 
 def run_import_job(
-    job, *, file_path: str, chunk_size: int | None = None, on_progress=None
+    job,
+    *,
+    file_path: str,
+    chunk_size: int | None = None,
+    on_progress=None,
+    find_existing: Callable | None = None,
 ) -> _ImportSummary:
     """Execute (or resume) the import for ``job``. See the module docstring.
 
@@ -765,6 +942,9 @@ def run_import_job(
     write-surface violation, an unreadable file) raises inside ``_run`` and
     is captured onto the job as ``failed`` here, never raised out — this is a
     background-job runner, not a request handler.
+
+    A job started with ``find_existing`` needs the same callable here; the name
+    recorded on the job is only compared, never imported.
     """
     from snapadmin.models import SnapImportJob
 
@@ -793,6 +973,7 @@ def run_import_job(
                 file_path=file_path,
                 chunk_size=chunk_size or import_chunk_size(),
                 on_progress=on_progress,
+                find_existing=find_existing,
             )
     except Exception as exc:
         logger.exception("snapadmin.import.failed", job=str(job.pk))
@@ -815,10 +996,28 @@ def _read_options(job) -> dict[str, str]:
     encoding, delimiter = job.csv_encoding, job.csv_delimiter
     if job.import_format == "csv" and job.processed_rows:
         encoding, delimiter = encoding or "utf-8", delimiter or ","
-    return {"encoding": encoding, "delimiter": delimiter}
+    return {"encoding": encoding, "delimiter": delimiter, "sheet": job.xlsx_sheet}
 
 
-def _resolve_import_plan(job, file_path: str):
+def _check_hook(job, find_existing: Callable | None) -> None:
+    """Refuse a run whose hook is not the one the job was started or run with."""
+    name = "" if find_existing is None else _hook_name(find_existing)
+    if job.find_existing and name != job.find_existing:
+        raise SnapImportError(
+            f"This job finds duplicates with {job.find_existing!r}: pass that callable as "
+            "find_existing (--find-existing)."
+        )
+    if name:
+        if job.natural_key:
+            raise SnapImportError("Pass either natural_key or find_existing, not both.")
+        if job.processed_rows and not job.find_existing:
+            raise SnapImportError(
+                "This job was run without find_existing; it cannot be resumed with one."
+            )
+        job.find_existing = name
+
+
+def _resolve_import_plan(job, file_path: str, *, hooked: bool = False):
     """The column map and natural key this file/model pair will be read with.
 
     Raises :class:`SnapImportError` for every shape the run cannot proceed
@@ -839,10 +1038,14 @@ def _resolve_import_plan(job, file_path: str):
 
     check_write_surface(model, mapped_field_names, requested_by=job.requested_by)
 
-    natural_key = resolve_natural_key(
-        model,
-        explicit=tuple(job.natural_key) if job.natural_key else None,
-        mapped_field_names=mapped_field_names,
+    natural_key = (
+        None
+        if hooked
+        else resolve_natural_key(
+            model,
+            explicit=tuple(job.natural_key) if job.natural_key else None,
+            mapped_field_names=mapped_field_names,
+        )
     )
     missing = [name for name in natural_key or () if name not in mapped_field_names]
     if missing:
@@ -885,22 +1088,39 @@ def _chunks(rows, chunk_size: int):
         yield chunk
 
 
-def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary:
+def _run(
+    job, *, file_path: str, chunk_size: int, on_progress, find_existing: Callable | None = None
+) -> _ImportSummary:
     from snapadmin.models import SnapImportJob
 
     Status = SnapImportJob.Status
-    model, column_map, natural_key, unmapped_columns = _resolve_import_plan(job, file_path)
+    _check_hook(job, find_existing)
+    model, column_map, natural_key, unmapped_columns = _resolve_import_plan(
+        job, file_path, hooked=find_existing is not None
+    )
+    xlsx = job.import_format == "xlsx"
 
     options = _read_options(job)
     if job.import_format == "csv":
-        with _open_csv(file_path, **options) as (_, encoding, delimiter):
-            options = {"encoding": encoding, "delimiter": delimiter}
+        with _open_csv(file_path, options["encoding"], options["delimiter"]) as (
+            _,
+            encoding,
+            delimiter,
+        ):
+            options.update(encoding=encoding, delimiter=delimiter)
+    elif xlsx:
+        options["sheet"] = xlsx_reader.sheet_name(file_path, options["sheet"])
 
     if job.started_at is None:
         job.started_at = timezone.now()
     if not job.report_file_name:
         job.report_file_name = f"import_{job.pk}_report.ndjson"
-    if not job.total_rows:
+    if xlsx:
+        # Every attempt: this pass also refuses a formula with no stored result,
+        # which the rows themselves would show as a blank cell.
+        total = xlsx_reader.count_rows(file_path, options["sheet"], columns=set(column_map))
+        job.total_rows = job.total_rows or total
+    elif not job.total_rows:
         # A second full read of the file (rows are discarded as counted, so
         # this stays memory-flat) — the price of a progress percentage
         # instead of only a raw processed-rows count. Unset on resume (the
@@ -910,6 +1130,7 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
     # Recorded only now: a run that could not read the file stays free to be
     # resumed with other values.
     job.csv_encoding, job.csv_delimiter = options["encoding"], options["delimiter"]
+    job.xlsx_sheet = options["sheet"]
     job.save(
         update_fields=[
             "started_at",
@@ -917,6 +1138,8 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
             "total_rows",
             "csv_encoding",
             "csv_delimiter",
+            "xlsx_sheet",
+            "find_existing",
         ]
     )
 
@@ -954,6 +1177,9 @@ def _run(job, *, file_path: str, chunk_size: int, on_progress) -> _ImportSummary
                         job.on_conflict,
                         row_number,
                         row,
+                        decimal_comma=job.decimal_comma,
+                        xlsx=xlsx,
+                        find_existing=find_existing,
                     )
                     chunk_entries.append(entry)
                     _tally(job, entry)

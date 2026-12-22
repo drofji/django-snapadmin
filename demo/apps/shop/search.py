@@ -8,15 +8,16 @@ Provides search, index, and delete helpers for Product with DB fallback.
 import logging
 from django.conf import settings
 
+from snapadmin.es.backend import index_document, probe_client
+
 logger = logging.getLogger("snapadmin.demo.search")
 
 ES_INDEX = "snap_demo_product"
 
 
 def get_es_client():
-    from elasticsearch import Elasticsearch
-    url = getattr(settings, "ELASTICSEARCH_URL", "http://localhost:9200")
-    return Elasticsearch([url], request_timeout=5)
+    # Elasticsearch or OpenSearch, per SNAPADMIN_SEARCH_BACKEND.
+    return probe_client(request_timeout=5)
 
 
 def is_es_available() -> bool:
@@ -63,7 +64,8 @@ def index_product(product) -> None:
         return
     try:
         es = get_es_client()
-        es.index(
+        index_document(
+            es,
             index=ES_INDEX,
             id=product.pk,
             document={

@@ -29,6 +29,10 @@ cipher being installed:
     lazily-imported ``cryptography`` backend. This is the only layer that
     touches the ``[encryption]`` extra.
 
+``snapadmin.encryption.values``
+    ``encrypt_value`` / ``decrypt_value`` for values that are not model
+    columns, bound to a name the caller chooses.
+
 The ``SnapEncrypted*Field`` family in :mod:`snapadmin.fields` sits on top of
 both, turning a declared field into ciphertext at rest and an ordinary Python
 value in application code.
@@ -73,6 +77,7 @@ from snapadmin.encryption.keys import (
     require_keyset,
     reset_keyset,
 )
+from snapadmin.encryption.values import decrypt_value, encrypt_value
 
 __all__ = [
     "DEFAULT_KEY_ID",
@@ -91,9 +96,11 @@ __all__ = [
     "KeySource",
     "aad_for",
     "decrypt",
+    "decrypt_value",
     "displayable_id",
     "encode_key",
     "encrypt",
+    "encrypt_value",
     "generate_key",
     "index_candidates",
     "index_for_write",

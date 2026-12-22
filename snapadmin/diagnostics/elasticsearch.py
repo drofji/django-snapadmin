@@ -15,6 +15,7 @@ from django.apps import apps
 from django.conf import settings
 
 from snapadmin.diagnostics.registry import register
+from snapadmin.es.backend import search_backend
 from snapadmin.models import EsStorageMode, SnapModel
 from snapadmin.registry import get_model_meta, is_registered
 
@@ -35,6 +36,7 @@ def collect(*, verbose: bool) -> dict:
         return {"enabled": False}
     data: dict = {"enabled": True, "storage_modes": _storage_mode_tally()}
     try:
+        data["backend"] = search_backend()
         client = SnapModel.get_es_client()
         if not client.ping():
             data["ok"] = False

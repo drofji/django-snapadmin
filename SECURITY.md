@@ -215,6 +215,14 @@ Key protections:
   credentials to a surface that does not exist. `SNAPADMIN_TOKEN_ADMIN_ENABLED` forces it either way
   — `True` for a project authenticating its own views with `APITokenAuthentication`.
 
+### Imports and encrypted values
+
+An `.xlsx` import file is a zip archive parsed by `openpyxl`: import files from trusted sources only. The
+row a `find_existing` hook returns is re-read under the job's tenant, and the hook's name stored on a job is
+never imported from the database. `encrypt_value` / `decrypt_value` bind a token to `snapadmin.value:<aad>`,
+so it cannot be swapped with a column's ciphertext. `Keyset.from_secret` derives a key with scrypt, refuses
+`SECRET_KEY` and short secrets, and is only as strong as the passphrase; prefer a random `generate_key()`.
+
 ### Injection / XSS
 - **Computed columns escape what they render** unless declared `safe_html=True` — on the changelist
   and, with `show_in_form=True`, on the change form. `SnapStatusBadgeField` builds its badges with

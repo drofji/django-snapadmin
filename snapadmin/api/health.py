@@ -30,6 +30,8 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
 
+from snapadmin.es.backend import probe_client
+
 #: Overall status values that must not take an instance out of rotation.
 SERVING_STATUSES = frozenset({"healthy", "degraded"})
 
@@ -74,10 +76,7 @@ class HealthCheckView(APIView):
                 health_status["services"]["elasticsearch"] = "offline"
 
             try:
-                from elasticsearch import Elasticsearch
-
-                url = getattr(settings, "ELASTICSEARCH_URL", "http://localhost:9200")
-                es = Elasticsearch([url], request_timeout=2)
+                es = probe_client(request_timeout=2)
                 if es.ping():
                     health_status["services"]["elasticsearch"] = "online"
                 else:
