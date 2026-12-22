@@ -8,7 +8,7 @@ Django's built-in set_language view. Requires:
   * more than one entry in settings.LANGUAGES.
 Renders nothing when only one language is configured.
 {% endcomment %}
-{% load i18n %}
+{% load i18n static snapadmin_csp %}
 {% get_current_language as CURRENT_LANGUAGE %}
 {% get_available_languages as AVAILABLE_LANGUAGES %}
 {% if AVAILABLE_LANGUAGES|length > 1 %}
@@ -16,11 +16,13 @@ Renders nothing when only one language is configured.
   {% csrf_token %}
   <input name="next" type="hidden" value="{{ request.path }}">
   <label for="snap-lang-select" class="snapadmin-langswitch__label">{% translate "Language" %}</label>
-  <select id="snap-lang-select" name="language" onchange="this.form.submit()"
+  <select id="snap-lang-select" name="language" data-snap-autosubmit
           aria-label="{% translate 'Language' %}">
     {% for code, name in AVAILABLE_LANGUAGES %}
       <option value="{{ code }}"{% if code == CURRENT_LANGUAGE %} selected{% endif %}>{{ name }}</option>
     {% endfor %}
   </select>
+  <noscript><button type="submit">{% translate "Change language" %}</button></noscript>
 </form>
+<script src="{% static 'snapadmin/js/language_switcher.js' %}" {% snap_csp_nonce %}></script>
 {% endif %}

@@ -260,6 +260,13 @@ so it cannot be swapped with a column's ciphertext. `Keyset.from_secret` derives
   `export_format="xlsx"` pins such cells to the text type, so Excel displays the characters that are
   in the database and executes nothing. Control characters the format forbids are stripped and text
   is clamped to the per-cell limit, so one hostile row cannot fail the whole export either.
+- **Starting a registered export source is opt-in and fail-closed.** Only a dict entry of
+  `SNAPADMIN_EXPORT_SOURCES` can be started through REST or the admin, by a caller holding its
+  `permission` and `view` on its model (a token also `allowed_models`); unknown, plain and forbidden
+  names get one and the same answer. Unless the entry says `masks_pii`, the runner masks every column
+  named like a masked field of the model. **A renamed or combined column cannot be recognised** — the
+  source must mask it. The source must also apply `job.filters`. The `snapadmin_export` command is for
+  operators with shell access: `--tenant` there is taken as given.
 - **CSV exports never open as formulas either.** A CSV cell starting with `=`, `+`, `-`, `@`, a tab or
   a carriage return is evaluated by the spreadsheet that opens it (CWE-1236, "CSV injection"). Text
   values that start that way are written behind a leading `'`, the OWASP neutralisation every major
@@ -280,6 +287,14 @@ so it cannot be swapped with a column's ciphertext. `Keyset.from_secret` derives
   set of lookups (e.g. `exact`/`in`/`icontains` for text, `exact`/`in`/`gte`/`lte` for numbers and
   dates) — an unknown field, a relation-traversing key, or a disallowed lookup is rejected with a
   `400` before the queryset is ever built.
+
+### Content-Security-Policy
+SnapAdmin's own templates and scripts need no `'unsafe-inline'` or `'unsafe-eval'`; status badges need
+`SNAPADMIN_CSP_STRICT = True` (default `False`) to drop their `style=`. The browser suite checks the
+dashboard, changelist, add form, audit timeline and token form on the **stock** admin under
+`script-src 'self'; style-src 'self'`. Nonce-only and `strict-dynamic` policies need Django 6.1, whose admin
+tags carry a nonce. django-unfold needs `'unsafe-eval'` and inline styles. GraphiQL, Swagger UI, ReDoc,
+CKEditor and your own `safe_html` markup are not covered. SnapAdmin does not send the header itself.
 
 ### Open redirect
 - **SSO provider URLs are never resolved to an external origin from a same-site-looking value.**

@@ -65,3 +65,9 @@ def test_a_teardown_failure_keeps_its_trace(tmp_path):
     assert "uncaught JavaScript error(s) on the page" in output, output
     traces = sorted(path.name for path in artifacts.glob("*.zip"))
     assert traces == ["tests-e2e-harness_probe.py-test_a_page_that_throws.zip"], output
+
+
+def test_server_threads_do_not_share_a_database_connection(live_server):
+    """A shared SQLite connection breaks when two requests overlap (a 500, a lost
+    session, even a crash of the interpreter)."""
+    assert live_server.thread.connections_override == {}

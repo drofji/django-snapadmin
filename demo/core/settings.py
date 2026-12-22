@@ -2,6 +2,8 @@ from pathlib import Path
 from django.utils.translation import gettext_lazy as _
 import os
 
+import django
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 def static_lambda(path):
@@ -325,6 +327,24 @@ SNAPADMIN_SHOW_IN_FORM_DEFAULT = env_bool('SNAPADMIN_SHOW_IN_FORM_DEFAULT', Fals
 # when at least one registered model has offline_mode=True. The demo turns it
 # on explicitly to dogfood Customer's offline_mode=True below.
 SNAPADMIN_CONNECTIVITY_ENABLED = env_bool('SNAPADMIN_CONNECTIVITY_ENABLED', True)
+
+# Strict Content-Security-Policy: status badges without style= (admin.js applies it).
+SNAPADMIN_CSP_STRICT = env_bool('SNAPADMIN_CSP_STRICT', False)
+
+# Try a policy in the browser console without blocking anything (Django 6+; no effect on 5.2).
+# The policy lists what django-unfold itself needs: 'unsafe-eval' and inline styles.
+DEMO_CSP_REPORT_ONLY = env_bool('DEMO_CSP_REPORT_ONLY', False)
+if DEMO_CSP_REPORT_ONLY and django.VERSION >= (6, 0):
+    from django.utils.csp import CSP
+
+    MIDDLEWARE.insert(1, 'django.middleware.csp.ContentSecurityPolicyMiddleware')
+    TEMPLATES[0]['OPTIONS']['context_processors'].append('django.template.context_processors.csp')
+    SECURE_CSP_REPORT_ONLY = {
+        'default-src': [CSP.SELF],
+        'script-src': [CSP.SELF, CSP.UNSAFE_EVAL, CSP.NONCE],
+        'style-src': [CSP.SELF, CSP.UNSAFE_INLINE],
+        'img-src': [CSP.SELF, 'data:'],
+    }
 
 # --- API capacity & abuse protection -----------------------------------------
 # These bound how much work one request can cost and how fast callers may issue
@@ -659,12 +679,19 @@ SNAPADMIN_EXPORT_DIR = os.getenv('SNAPADMIN_EXPORT_DIR', str(BASE_DIR / 'exports
 # rooted at SNAPADMIN_EXPORT_DIR — set this in a split deployment where the web
 # process and the Celery worker don't share a filesystem.
 SNAPADMIN_EXPORT_STORAGE = os.getenv('SNAPADMIN_EXPORT_STORAGE', '')
-# Named custom row sources for the async export: {name: "dotted.path.to.factory"},
-# factory(job) -> a source with field_names()/count()/iter_batches(). A SnapExportJob
-# with source="name" uses it instead of the default ORM source (blank source). The
-# demo registers a custom-document source that emits a compact product catalogue line.
+# Named custom row sources for the async export; factory(job) returns a source with
+# field_names()/count()/iter_batches(). A plain "name": "dotted.path" entry is only
+# usable from code and `snapadmin_export`. The dict form also allows POST
+# /api/exports/ {"source": name}, and with "admin": True an action on the model's
+# admin. The demo's source emits a compact product catalogue line.
 SNAPADMIN_EXPORT_SOURCES = {
-    'product_catalog': 'demo.apps.shop.export_sources.product_catalog_source',
+    'product_catalog': {
+        'factory': 'demo.apps.shop.export_sources.product_catalog_source',
+        'model': 'demo.Product',
+        'permission': 'demo.view_product',
+        'label': 'Product catalogue',
+        'admin': True,
+    },
 }
 # Unset (default) — export/reindex job housekeeping is opt-in: set a positive
 # integer to delete finished SnapExportJob/SnapReindexJob rows and their

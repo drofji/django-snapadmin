@@ -229,7 +229,9 @@ class TestConnectivityJsAsset:
     def test_warns_when_offline_on_non_capable_page(self, source):
         assert "objects can't be shown right now" in source
         assert "will NOT be saved" in source
-        assert "#DC2626" in source  # warn-toast background
+        assert "snap-toast-" in source  # the toast's type picks its colour
+        styles = _read_asset("snapadmin/css/admin.css")
+        assert ".snap-toast-warn { background: #DC2626; }" in styles  # warn-toast background
 
     def test_polls_backend_health(self, source):
         assert "health/" in source

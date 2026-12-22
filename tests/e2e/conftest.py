@@ -136,6 +136,36 @@ def _engine_name() -> str:
     return engine
 
 
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(
+    django_db_modify_db_settings_parallel_suffix, tmp_path_factory
+) -> None:
+    """A SQLite *file* for this suite, so each server thread has its own connection.
+
+    An in-memory database exists only inside one connection, which the live server
+    then shares between its threads. The admin's health probe overlapping a page
+    load used that connection twice at once ("bad parameter or other API misuse"):
+    a 500, or a lost session and a redirect to the login page.
+    """
+    from django.db import connections
+
+    connection = connections["default"]
+    if connection.vendor == "sqlite":
+        database = tmp_path_factory.mktemp("e2e-db") / "test.sqlite3"
+        connection.settings_dict["TEST"]["NAME"] = str(database)
+        connection.settings_dict["OPTIONS"] = {
+            **connection.settings_dict["OPTIONS"],
+            "timeout": 20,
+            "transaction_mode": "IMMEDIATE",
+        }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def database_before_the_live_server(django_db_setup) -> None:
+    """``live_server`` decides when it starts whether to share connections, and
+    before the database is set up it still sees the in-memory one."""
+
+
 @pytest.fixture
 def browser(live_server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> Iterator[Browser]:
     """A browser for one test — and the ORM escape hatch for exactly as long.

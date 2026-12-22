@@ -75,13 +75,15 @@ import json
 import os
 import re
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from itertools import islice
 from typing import Any, Callable, Iterator, Protocol, cast
 
+from django.apps import apps
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured, PermissionDenied
 from django.core.files import File
 from django.core.files.storage import FileSystemStorage, Storage
 from django.utils import timezone
@@ -102,6 +104,15 @@ from snapadmin.masking import (
 )
 
 logger = get_logger(__name__)
+
+#: Download ``Content-Type`` per export format. An unknown value (a row written
+#: before a format was retired, or by something other than the API) downloads as
+#: a generic binary attachment rather than being mislabelled as text.
+CONTENT_TYPES: dict[str, str] = {
+    "csv": "text/csv",
+    "json": "application/x-ndjson",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
 
 def export_enabled() -> bool:
@@ -406,25 +417,210 @@ class _EsOnlySource(_DefaultOrmSource):
             yield self._mask(batch), str(batch[-1][self._pk_attname])
 
 
+@dataclass(frozen=True)
+class ExportSourceSpec:
+    """A dict entry of ``SNAPADMIN_EXPORT_SOURCES``: a source that may be started
+    through REST, ``snapadmin_export`` and (with ``admin``) an admin action."""
+
+    name: str
+    factory: str | Callable[[Any], ExportRowSource]
+    model_label: str
+    permission: str
+    label: str
+    admin: bool
+    masks_pii: bool
+
+
+def _export_sources() -> dict:
+    registry = get_setting("SNAPADMIN_EXPORT_SOURCES", None) or {}
+    return registry if isinstance(registry, dict) else {}
+
+
+def get_export_source_spec(name: str) -> ExportSourceSpec | None:
+    """The spec of the dict entry ``name``; ``None`` for an unknown name, a plain
+    (factory-only) entry and an incomplete dict (``snapadmin.E038``)."""
+    entry = _export_sources().get(name)
+    if not isinstance(entry, dict):
+        return None
+    factory, model, permission = (entry.get(key) for key in ("factory", "model", "permission"))
+    if not factory or not isinstance(model, str) or not isinstance(permission, str):
+        return None
+    if not model or not permission:
+        return None
+    return ExportSourceSpec(
+        name=name,
+        factory=factory,
+        model_label=model,
+        permission=permission,
+        label=str(entry.get("label") or name),
+        # Only a real True: a string "False" must not open a door or lift masking.
+        admin=entry.get("admin") is True,
+        masks_pii=entry.get("masks_pii") is True,
+    )
+
+
+def _admin_source_specs() -> list[ExportSourceSpec]:
+    specs = (get_export_source_spec(name) for name in _export_sources())
+    return [spec for spec in specs if spec is not None and spec.admin]
+
+
+def _spec_model(spec: ExportSourceSpec):
+    """The model of ``spec``, or ``None`` when the label names none."""
+    try:
+        return apps.get_model(spec.model_label)
+    except (LookupError, ValueError):
+        return None
+
+
+def user_can_start_export_source(user, spec: ExportSourceSpec) -> bool:
+    """Whether ``user`` holds the source's ``permission`` *and* ``view`` on its model."""
+    model = _spec_model(spec)
+    if model is None or user is None or not (user.is_authenticated and user.is_active):
+        return False
+    view = f"{model._meta.app_label}.view_{model._meta.model_name}"
+    return bool(user.has_perm(spec.permission) and user.has_perm(view))
+
+
+def create_export_job(
+    model,
+    *,
+    export_format: str = "csv",
+    filters: dict | None = None,
+    source: str = "",
+    requested_by=None,
+    tenant=None,
+):
+    """Create a pending ``SnapExportJob`` for ``model``; the caller runs or queues it.
+
+    A tenant-scoped model needs exactly one ``tenant``: ``None`` and
+    ``ALL_TENANTS`` raise ``PermissionDenied``. Permissions are the caller's to
+    check. A dict ``source`` is refused (``ValueError``) for another model than
+    its own.
+    """
+    return _new_export_job(
+        model,
+        (model._meta.app_label, model._meta.object_name),
+        export_format=export_format,
+        filters=filters,
+        source=source,
+        requested_by=requested_by,
+        tenant=tenant,
+    )
+
+
+def _new_export_job(
+    model,
+    names: tuple[str, str],
+    *,
+    export_format: str = "csv",
+    filters: dict | None = None,
+    source: str = "",
+    requested_by=None,
+    tenant=None,
+):
+    """:func:`create_export_job`, storing ``names`` as the caller spelled them."""
+    from snapadmin.models import SnapExportJob
+    from snapadmin.tenancy import ALL_TENANTS, is_tenant_scoped
+
+    spec = get_export_source_spec(source) if source else None
+    if spec is not None and _spec_model(spec) is not model:
+        raise ValueError(f"Export source {source!r} belongs to {spec.model_label}.")
+    tenant_id = ""
+    if is_tenant_scoped(model):
+        if tenant is None or tenant is ALL_TENANTS or str(tenant) == "":
+            raise PermissionDenied(
+                f"No tenant is bound to this request — {model._meta.label} is "
+                "tenant-scoped and refuses to create an export job with no "
+                "tenant assigned."
+            )
+        tenant_id = str(tenant)
+    return SnapExportJob.objects.create(
+        app_label=names[0],
+        model=names[1],
+        export_format=export_format,
+        filters=filters or {},
+        source=source,
+        requested_by=requested_by,
+        tenant_id=tenant_id,
+    )
+
+
+class _MaskedSource:
+    """A dict source without ``masks_pii``: every column named like a masked field
+    of its model is masked here, for the job's requester. A renamed or combined
+    column cannot be recognised."""
+
+    def __init__(self, source: ExportRowSource, job, model) -> None:
+        self._source = source
+        self.resumable = getattr(source, "resumable", True)
+        self._key = (model._meta.app_label, model._meta.model_name)
+        self._requested_by = job.requested_by
+        # Column name (field name or attname) -> the field whose rule applies.
+        self._masked: dict[str, str] = {}
+        if user_can_view_pii(job.requested_by):
+            return
+        for name in get_masked_fields(*self._key):
+            self._masked[name] = name
+            try:
+                attname = getattr(model._meta.get_field(name), "attname", None)
+            except FieldDoesNotExist:
+                continue
+            if attname:
+                self._masked[attname] = name
+
+    def field_names(self) -> list[str]:
+        return self._source.field_names()
+
+    def count(self) -> int:
+        return self._source.count()
+
+    def iter_batches(
+        self, *, cursor: str | None, chunk_size: int
+    ) -> Iterator[tuple[list[dict], str]]:
+        for batch, next_cursor in self._source.iter_batches(cursor=cursor, chunk_size=chunk_size):
+            yield [self._mask(row) for row in batch], next_cursor
+
+    def _mask(self, row: dict) -> dict:
+        masked = dict(row)
+        for column, name in self._masked.items():
+            if column in masked:
+                masked[column] = mask_field(*self._key, name, masked[column], self._requested_by)
+        return masked
+
+
 def get_export_source(job) -> ExportRowSource:
     """Resolve the row source for ``job``.
 
     Blank ``job.source`` -> the built-in :class:`_DefaultOrmSource`. Otherwise the
-    name is looked up in ``SNAPADMIN_EXPORT_SOURCES`` and its dotted-path factory is
-    called with the job. An unknown name raises ``ImproperlyConfigured`` (surfaced
-    as a failed job, never a crashed worker).
+    name is looked up in ``SNAPADMIN_EXPORT_SOURCES`` and its factory (a dotted
+    path or a callable, alone or as the ``factory`` of a dict entry) is called
+    with the job. A dict entry without ``masks_pii`` is wrapped so that masked
+    columns are masked. An unknown name or an incomplete dict raises
+    ``ImproperlyConfigured`` (surfaced as a failed job, never a crashed worker).
     """
     if not job.source:
         mode = getattr(job.target_model(), "es_storage_mode", None)
         return (_EsOnlySource if mode == EsStorageMode.ES_ONLY else _DefaultOrmSource)(job)
-    registry = get_setting("SNAPADMIN_EXPORT_SOURCES", None) or {}
-    dotted = registry.get(job.source)
+    dotted = _export_sources().get(job.source)
     if dotted is None:
         raise ImproperlyConfigured(
             f"Export source {job.source!r} is not registered in SNAPADMIN_EXPORT_SOURCES."
         )
+    spec = None
+    if isinstance(dotted, dict):
+        spec = get_export_source_spec(job.source)
+        model = None if spec is None else _spec_model(spec)
+        if spec is None or model is None:
+            raise ImproperlyConfigured(
+                f"Export source {job.source!r} is incomplete (snapadmin.E038)."
+            )
+        dotted = spec.factory
     factory = import_string(dotted) if isinstance(dotted, str) else dotted
-    return factory(job)
+    if spec is None or spec.masks_pii:
+        return factory(job)
+    masked = _MaskedSource(factory(job), job, model)
+    # Nothing to mask for this requester: the source itself does.
+    return masked if masked._masked else masked._source
 
 
 def _publish(storage: Storage, name: str, working_path: str) -> None:
@@ -738,11 +934,16 @@ def _guarded_model(job):
     """The job's model when it declares ``api_field_permissions``, else ``None``.
 
     A custom source's job may name no model at all; it then has no model fields."""
-    try:
-        model = job.target_model()
-    except (LookupError, ValueError):
-        return None
-    return model if _field_rules(model) else None
+    spec = get_export_source_spec(job.source) if job.source else None
+    if spec is not None:
+        # A registered source's rows are of its own model, whatever the job names.
+        model = _spec_model(spec)
+    else:
+        try:
+            model = job.target_model()
+        except (LookupError, ValueError):
+            return None
+    return model if model is not None and _field_rules(model) else None
 
 
 def _run(job) -> None:

@@ -140,37 +140,6 @@
         }).catch(function () { /* backend down — fall back to learned set */ });
     }
 
-    // ---- Styles -------------------------------------------------------------
-    function injectStyles() {
-        if (document.getElementById("snapadmin-connectivity-style")) return;
-        var style = document.createElement("style");
-        style.id = "snapadmin-connectivity-style";
-        style.textContent = [
-            // Toast stack (dynamic notifications).
-            "#snapadmin-toasts{position:fixed;top:12px;right:12px;z-index:10000;",
-            "display:flex;flex-direction:column;gap:8px;max-width:360px;pointer-events:none}",
-            ".snap-toast{pointer-events:auto;box-sizing:border-box;padding:10px 14px;",
-            "border-radius:8px;color:#fff;font-weight:600;font-size:13px;line-height:1.35;",
-            "box-shadow:0 4px 14px rgba(0,0,0,.22);display:flex;align-items:flex-start;",
-            "gap:8px;opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .2s}",
-            ".snap-toast.snap-toast-in{opacity:1;transform:translateY(0)}",
-            ".snap-toast-info{background:#2563EB}",
-            ".snap-toast-warn{background:#DC2626}",
-            ".snap-toast-success{background:#059669}",
-            ".snap-toast-close{margin-left:auto;cursor:pointer;opacity:.8;font-weight:700;",
-            "background:none;border:0;color:inherit;font-size:15px;line-height:1;padding:0 2px}",
-            // Sidebar badges.
-            ".snap-conn-badge{display:inline-flex;align-items:center;margin-left:6px;",
-            "vertical-align:middle;width:14px;height:14px}",
-            ".snap-conn-badge svg{width:14px;height:14px}",
-            ".snap-sync-badge{color:#10b981}",
-            "body.snap-offline .snap-sync-badge svg{animation:snap-spin 1s linear infinite}",
-            ".snap-save-disabled{opacity:.5;pointer-events:none;cursor:not-allowed}",
-            "@keyframes snap-spin{to{transform:rotate(360deg)}}"
-        ].join("");
-        document.head.appendChild(style);
-    }
-
     var SYNC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
 
     // ---- Toasts (dynamic notifications) -------------------------------------
@@ -190,7 +159,6 @@
     // updates the message in place instead of stacking duplicates).
     function showToast(message, opts) {
         opts = opts || {};
-        injectStyles();
         var container = toastContainer();
         if (opts.id) dismissToast(opts.id);
 
@@ -428,7 +396,6 @@
 
     // ---- Bootstrap ----------------------------------------------------------
     function init() {
-        injectStyles();
         decorateSidebar();
         // Guard listener stays installed; it is a no-op until `blocked` is true.
         guardedForms().forms.forEach(function (form) {

@@ -200,6 +200,7 @@ SNAPSHOT: dict[str, list[str]] = {
         # 0.1.0b11 (#EXT3f): unusable setting values (E029) and the quiet cases (W028–W030).
         "check_setting_values",
         "check_api_throttle_classes",
+        "check_export_sources",
         "check_throttle_rates",
         "check_removed_storage_settings",
         "check_builtin_admins_registered",
@@ -272,8 +273,16 @@ SNAPSHOT: dict[str, list[str]] = {
         "stale_sync",
         "upsert_from_source",
     ],
+    "snapadmin.export_admin": [
+        "SnapExportActionsMixin",
+        "SnapExportJobAdmin",
+    ],
     "snapadmin.exporting": [
         "ExportRowSource",
+        "ExportSourceSpec",
+        "create_export_job",
+        "get_export_source_spec",
+        "user_can_start_export_source",
         "export_chunk_size",
         "export_dir",
         "export_enabled",

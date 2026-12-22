@@ -2,6 +2,22 @@
 
 (function() {
 
+    // Status badges under SNAPADMIN_CSP_STRICT carry data-snap-style instead of
+    // style=. Setting it through the CSSOM is allowed by a policy without
+    // 'unsafe-inline'. Needs no jQuery.
+    function applyStyles(root) {
+        (root || document).querySelectorAll("[data-snap-style]").forEach(function (el) {
+            el.style.cssText = el.getAttribute("data-snap-style");
+        });
+    }
+    window.SnapAdminApplyStyles = applyStyles;
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () { applyStyles(); });
+    } else {
+        applyStyles();
+    }
+    document.addEventListener("formset:added", function (event) { applyStyles(event.target); });
+
     var init = function($) {
 
         // Opt-in only (#JS2a/DECISIONS.md D3): select2 is initialised on a

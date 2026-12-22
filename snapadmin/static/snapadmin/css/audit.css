@@ -1,0 +1,41 @@
+/* SnapAdmin audit trail: the diff tables and the per-object timeline. A file rather than style=
+   attributes (strict Content-Security-Policy). Theme-neutral: the tints are translucent, so they
+   read on a light and a dark background, under plain Django admin and django-unfold alike. */
+
+table.snap-audit-diff { width: 100%; border-collapse: collapse; font-size: .85rem; }
+
+table.snap-audit-diff thead th {
+    padding: .35rem .5rem;
+    text-align: left;
+    border-bottom: 1px solid rgba(128, 128, 128, .35);
+}
+
+table.snap-audit-diff tbody th,
+table.snap-audit-diff tbody td {
+    padding: .35rem .5rem;
+    vertical-align: top;
+    border-bottom: 1px solid rgba(128, 128, 128, .2);
+}
+
+table.snap-audit-diff tbody th { text-align: left; font-weight: 600; }
+
+table.snap-audit-diff tbody td {
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+table.snap-audit-diff tr.snap-audit-changed td.snap-audit-old { background: rgba(220, 53, 69, .12); }
+table.snap-audit-diff tr.snap-audit-changed td.snap-audit-new { background: rgba(25, 135, 84, .14); }
+table.snap-audit-diff tr.snap-audit-unchanged { opacity: .55; }
+
+.snapadmin-audit-diff-empty { opacity: .7; }
+
+.snap-audit-entry {
+    margin-bottom: 1.5rem;
+    padding: .75rem 1rem;
+    border: 1px solid rgba(128, 128, 128, .35);
+    border-radius: .375rem;
+}
+
+.snap-audit-entry h2 { margin-top: 0; }
+.snap-audit-meta { opacity: .8; }

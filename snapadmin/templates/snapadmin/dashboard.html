@@ -1,4 +1,4 @@
-{% load i18n static %}{% get_current_language as LANGUAGE_CODE %}
+{% load i18n static snapadmin_csp %}{% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE|default:'en' }}">
 <head>
@@ -6,278 +6,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SnapAdmin Dashboard</title>
     <!-- Vendored locally so the dashboard needs no external hosts (air-gap friendly). -->
-    <link rel="stylesheet" href="{% static 'snapadmin/vendor/material-icons.css' %}">
-    <script src="{% static 'snapadmin/vendor/chart.umd.min.js' %}"></script>
-    <style>
-        :root {
-            --bg-color: #f8fafc;
-            --container-bg: #ffffff;
-            --text-primary: #1e293b;
-            --text-secondary: #64748b;
-            --accent-color: #3b82f6;
-            --accent-hover: #2563eb;
-            --border-color: #e2e8f0;
-            --card-bg: #ffffff;
-            --shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-        }
-
-        body {
-            font-family: 'Inter', -apple-system, sans-serif;
-            background-color: var(--bg-color);
-            color: var(--text-primary);
-            margin: 0;
-            padding: 2rem;
-            line-height: 1.5;
-        }
-
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-        }
-
-        .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 3rem;
-        }
-
-        .header h1 {
-            font-size: 2.25rem;
-            font-weight: 800;
-            margin: 0;
-            background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        .section {
-            background: var(--container-bg);
-            border-radius: 1rem;
-            padding: 2rem;
-            margin-bottom: 2rem;
-            box-shadow: var(--shadow);
-            border: 1px solid var(--border-color);
-        }
-
-        .section-title {
-            font-size: 0.875rem;
-            font-weight: 700;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 1.5rem;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
-
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-            gap: 1.5rem;
-        }
-
-        .card {
-            background: var(--card-bg);
-            border: 1px solid var(--border-color);
-            padding: 1.5rem;
-            border-radius: 0.75rem;
-            text-decoration: none;
-            color: var(--text-primary);
-            transition: all 0.2s;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 0.75rem;
-        }
-
-        .card:hover {
-            border-color: var(--accent-color);
-            transform: translateY(-2px);
-            box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1);
-        }
-
-        .card i {
-            font-size: 2rem;
-            color: var(--accent-color);
-        }
-
-        .card span {
-            font-weight: 600;
-            font-size: 0.875rem;
-        }
-
-        .models-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-            gap: 1rem;
-        }
-
-        .model-card {
-            background: var(--card-bg);
-            border: 1px solid var(--border-color);
-            padding: 1rem;
-            border-radius: 0.5rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            text-decoration: none;
-            color: inherit;
-            transition: background 0.2s;
-        }
-
-        .model-card:hover {
-            background: var(--bg-color);
-        }
-
-        .model-info h3 {
-            margin: 0;
-            font-size: 1rem;
-            font-weight: 600;
-        }
-
-        .model-info span {
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-        }
-
-        .model-count {
-            background: var(--bg-color);
-            padding: 0.25rem 0.75rem;
-            border-radius: 9999px;
-            font-size: 0.75rem;
-            font-weight: 700;
-            color: var(--accent-color);
-        }
-
-        .status-item {
-            display: flex;
-            justify-content: space-between;
-            padding: 0.75rem 0;
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .status-badge {
-            font-size: 0.75rem;
-            font-weight: 700;
-            padding: 0.125rem 0.625rem;
-            border-radius: 9999px;
-        }
-
-        .status-online { background: #dcfce7; color: #166534; }
-        .status-offline { background: #fee2e2; color: #991b1b; }
-        .status-disabled { background: #f1f5f9; color: #64748b; }
-
-        .es-badge {
-            font-size: 0.625rem;
-            font-weight: 700;
-            padding: 0.1rem 0.4rem;
-            border-radius: 4px;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            white-space: nowrap;
-        }
-        .es-db_only { background: #f1f5f9; color: #475569; }
-        .es-dual    { background: #dbeafe; color: #1d4ed8; }
-        .es-es_only { background: #ede9fe; color: #6d28d9; }
-
-        .retention-badge {
-            font-size: 0.625rem;
-            padding: 0.1rem 0.4rem;
-            border-radius: 4px;
-            background: #fef3c7;
-            color: #92400e;
-            white-space: nowrap;
-        }
-
-        .model-badges {
-            display: flex;
-            gap: 4px;
-            margin-top: 4px;
-            flex-wrap: wrap;
-        }
-
-        .cron-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 0.8rem;
-        }
-        .cron-table th {
-            text-align: left;
-            padding: 0.5rem 0.75rem;
-            font-size: 0.7rem;
-            font-weight: 700;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            border-bottom: 2px solid var(--border-color);
-        }
-        .cron-table td {
-            padding: 0.6rem 0.75rem;
-            border-bottom: 1px solid var(--border-color);
-            vertical-align: top;
-        }
-        .cron-table tr:last-child td { border-bottom: none; }
-        .cron-task { font-family: monospace; color: #4f46e5; font-size: 0.75rem; }
-        .cron-schedule { font-family: monospace; color: #0891b2; font-size: 0.75rem; }
-        .cron-desc { color: var(--text-secondary); font-size: 0.75rem; }
-
-        .api-info {
-            background: #eff6ff;
-            border-left: 4px solid #3b82f6;
-            padding: 1rem;
-            border-radius: 0.5rem;
-            margin-top: 1rem;
-        }
-
-        .api-info h4 {
-            margin: 0 0 0.5rem 0;
-            color: #1e40af;
-        }
-
-        .api-info p {
-            margin: 0;
-            font-size: 0.875rem;
-            color: #1e3a8a;
-        }
-
-        .footer {
-            text-align: center;
-            margin-top: 4rem;
-            color: var(--text-secondary);
-            font-size: 0.875rem;
-        }
-
-        .dashboard-layout {
-            display: grid;
-            grid-template-columns: 2fr 1fr;
-            gap: 2rem;
-        }
-
-        @media (max-width: 992px) {
-            .dashboard-layout { grid-template-columns: 1fr; }
-        }
-        /* Accessibility (WCAG 2.1 AA): keyboard skip link + visible focus ring */
-        .skip-link { position: absolute; left: -999px; top: 0; background: #111827; color: #fff;
-            padding: .6rem 1rem; border-radius: 0 0 6px 0; z-index: 1000; }
-        .skip-link:focus { left: 0; }
-        a:focus-visible, .card:focus-visible, .model-card:focus-visible, button:focus-visible {
-            outline: 3px solid #2563eb; outline-offset: 2px; }
-    </style>
+    <link rel="stylesheet" href="{% static 'snapadmin/vendor/material-icons.css' %}" {% snap_csp_nonce %}>
+    <script src="{% static 'snapadmin/vendor/chart.umd.min.js' %}" {% snap_csp_nonce %}></script>
+    <link rel="stylesheet" href="{% static 'snapadmin/css/dashboard.css' %}" {% snap_csp_nonce %}>
 </head>
 <body>
     <a class="skip-link" href="#main-content">{% translate "Skip to main content" %}</a>
     <div class="container">
         <header class="header" role="banner">
-            <div style="display: flex; align-items: center; gap: 1rem;">
-                <img src="{% static 'snapadmin/snap-logo.svg' %}" alt="SnapAdmin logo" style="width: 48px; height: 48px;">
+            <div class="header-group">
+                <img src="{% static 'snapadmin/snap-logo.svg' %}" alt="SnapAdmin logo" class="header-logo">
                 <h1>SnapAdmin</h1>
             </div>
-            <div style="display: flex; align-items: center; gap: 1rem;">
+            <div class="header-group">
                 {% block header_actions_extra %}{% endblock %}
                 {% include "snapadmin/language_switcher.html" %}
-                <a href="https://github.com/drofji/django-snapadmin" target="_blank" rel="noopener" aria-label="{% translate 'SnapAdmin on GitHub (opens in a new tab)' %}" style="color: var(--text-primary); display: inline-flex;">
+                <a href="https://github.com/drofji/django-snapadmin" target="_blank" rel="noopener" aria-label="{% translate 'SnapAdmin on GitHub (opens in a new tab)' %}" class="github-link">
                     <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                         <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
                     </svg>
@@ -350,7 +94,8 @@
 
                 <div class="section">
                     <div class="section-title" role="heading" aria-level="2"><i class="material-icons" aria-hidden="true">bar_chart</i> {% translate "Data Distribution" %}</div>
-                    <canvas id="statsChart" style="max-height: 300px;" role="img" aria-label="{% translate 'Bar chart of record counts per managed model' %}"></canvas>
+                    {% translate "Record Count" as record_count_label %}
+                    <canvas id="statsChart" class="chart-canvas" data-snap-chart="snap-chart-data" data-snap-label="{{ record_count_label|force_escape }}" role="img" aria-label="{% translate 'Bar chart of record counts per managed model' %}"></canvas>
                 </div>
             </div>
 
@@ -379,9 +124,9 @@
                         <p>{% translate "Automatic CRUD endpoints for all models. Supports filtering, pagination, and token authentication." %}</p>
                     </div>
                     {% if graphql_enabled %}
-                    <div class="api-info" style="background: #f5f3ff; border-left-color: #8b5cf6;">
-                        <h4 style="color: #5b21b6;">GraphQL API</h4>
-                        <p style="color: #4c1d95;">{% translate "Dynamic schema generation powered by Graphene." %}</p>
+                    <div class="api-info api-info-graphql">
+                        <h4>GraphQL API</h4>
+                        <p>{% translate "Dynamic schema generation powered by Graphene." %}</p>
                     </div>
                     {% endif %}
                 </div>
@@ -402,38 +147,6 @@
       form on a single line, and a multi-line one is rendered as page text.
     {% endcomment %}
     {{ chart_data|json_script:"snap-chart-data" }}
-    {% comment %}
-      escapejs, not a bare literal: a translated label can carry an apostrophe
-      (fr: "Nombre d'enregistrements"), which would close the JS string and
-      break the whole script block.
-    {% endcomment %}
-    {% translate "Record Count" as record_count_label %}
-    <script>
-        const snapChartData = JSON.parse(document.getElementById('snap-chart-data').textContent);
-        const ctx = document.getElementById('statsChart').getContext('2d');
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: snapChartData.labels,
-                datasets: [{
-                    label: '{{ record_count_label|escapejs }}',
-                    data: snapChartData.counts,
-                    backgroundColor: '#3b82f6',
-                    borderRadius: 8,
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: { beginAtZero: true, grid: { display: false } },
-                    x: { grid: { display: false } }
-                },
-                plugins: {
-                    legend: { display: false }
-                }
-            }
-        });
-    </script>
+    <script src="{% static 'snapadmin/js/charts.js' %}" {% snap_csp_nonce %}></script>
 </body>
 </html>

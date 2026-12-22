@@ -158,6 +158,7 @@ _ACRONYMS = {
     "pii": "PII",
     "gdpr": "GDPR",
     "sso": "SSO",
+    "csp": "CSP",
 }
 
 

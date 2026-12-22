@@ -333,6 +333,13 @@ class TestSettingsGatedCapabilities:
     def test_strict_query_params_off_when_switched_off(self):
         assert _collect()["strict_query_params"] is False
 
+    def test_strict_csp_markup_off_by_default(self):
+        assert _collect()["strict_csp_markup"] is False
+
+    @override_settings(SNAPADMIN_CSP_STRICT=True)
+    def test_strict_csp_markup_on_when_switched_on(self):
+        assert _collect()["strict_csp_markup"] is True
+
     @override_settings(SNAPADMIN_API_DELETE_GUARD="demo.guards.can_delete")
     def test_delete_guard_on_when_configured(self):
         assert _collect()["delete_guard"] is True

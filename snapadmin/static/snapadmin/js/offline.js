@@ -181,6 +181,18 @@
     }
 
     // ---- Scrape the current changelist into plain row objects ---------------
+    // Without the style admin.js applied from data-snap-style: repainting it
+    // as an attribute would break a strict Content-Security-Policy. A
+    // <template> parses into an inert document, so nothing is evaluated here.
+    function cacheableHtml(tr) {
+        var holder = document.createElement("template");
+        holder.innerHTML = tr.innerHTML;
+        holder.content.querySelectorAll("[data-snap-style]").forEach(function (el) {
+            el.removeAttribute("style");
+        });
+        return holder.innerHTML;
+    }
+
     function scrapeRows() {
         var rows = [];
         var table = document.querySelector("#result_list, #changelist-form table");
@@ -192,7 +204,7 @@
         table.querySelectorAll("tbody tr").forEach(function (tr) {
             var cells = tr.querySelectorAll("td, th");
             var link = tr.querySelector("a[href]");
-            var record = { _href: link ? link.getAttribute("href") : null, _html: tr.innerHTML };
+            var record = { _href: link ? link.getAttribute("href") : null, _html: cacheableHtml(tr) };
             cells.forEach(function (cell, idx) {
                 var key = headers[idx] || ("col" + idx);
                 record[key] = (cell.textContent || "").trim();
@@ -244,14 +256,13 @@
         var when = cached ? relativeTime(cached.cachedAt) : "unknown";
 
         var lines = [
-            '<div style="font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
-                '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b"></span>' +
+            '<div class="snap-offline-title"><span class="snap-offline-dot"></span>' +
                 'Offline — showing cached data</div>',
-            '<div style="opacity:.85">Saved objects: <b>' + count + '</b> of last ' + limit + '</div>',
-            '<div style="opacity:.85">Cached: ' + when + '</div>'
+            '<div class="snap-offline-line">Saved objects: <b>' + count + '</b> of last ' + limit + '</div>',
+            '<div class="snap-offline-line">Cached: ' + when + '</div>'
         ];
         if (queueCount) {
-            lines.push('<div style="margin-top:6px;color:#fbbf24">Pending sync: <b>' +
+            lines.push('<div class="snap-offline-pending">Pending sync: <b>' +
                 queueCount + '</b> change' + (queueCount === 1 ? "" : "s") + '</div>');
         }
         panel.innerHTML = lines.join("");
@@ -273,6 +284,7 @@
             tr.innerHTML = record._html || "";
             tbody.appendChild(tr);
         });
+        if (window.SnapAdminApplyStyles) window.SnapAdminApplyStyles(tbody);
     }
 
     // ---- Sync queued mutations once the backend is reachable ----------------

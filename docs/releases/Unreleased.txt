@@ -92,6 +92,24 @@ Breaking
 Added
 -----
 
+* **Strict Content-Security-Policy support.** SnapAdmin's own pages have no inline script, ``<style>``
+  block or event-handler attribute. ``SNAPADMIN_CSP_STRICT = True`` (default ``False``) also draws status
+  badges without ``style=`` (``snapadmin/js/admin.js`` applies it), and ``{% snap_csp_nonce %}`` from
+  ``{% load snapadmin_csp %}`` adds the request's nonce (django-csp or Django 6). The stock admin's pages
+  then work under ``script-src 'self'; style-src 'self'``. Unfold still needs ``'unsafe-eval'`` and inline
+  styles; nonce-only policies need Django 6.1. See *Content-Security-Policy* in the documentation.
+
+* **Start registered export sources.** A ``SNAPADMIN_EXPORT_SOURCES`` entry may be a dict (``factory``,
+  ``model``, ``permission``, ``label``, ``admin``, ``masks_pii``). Such a source is accepted by
+  ``POST /api/exports/`` (``source``, also returned by the job) and, with ``"admin": True``, offered as
+  an admin action with a read-only list of export jobs and downloads. Unless ``masks_pii`` is true,
+  columns named like a masked field are masked; renamed columns are not recognised. Plain string
+  entries keep working in code and cannot be started over the web. A bad entry is ``snapadmin.E038``.
+  A hand-written admin can inherit ``snapadmin.export_admin.SnapExportActionsMixin``.
+
+* **``manage.py snapadmin_export``** runs or queues an export of a model or a registered source without
+  the REST API.
+
 * **``ES_ONLY`` bulk writes and multi-get.** ``bulk_upsert(objects, chunk_size=500, refresh=False)`` stores
   many objects in bulk (own ``pk`` replaces, none creates; a partial failure raises
   ``snapadmin.es.SnapEsBulkError`` with ``stored`` and ``failed``), and ``es_mget(pks)`` returns
@@ -231,6 +249,11 @@ Added
 Changed
 -------
 
+* The dashboard and audit-trail styles and scripts moved into static files (``dashboard.css``,
+  ``audit.css``, ``charts.js``, ``language_switcher.js``). Run ``collectstatic`` when upgrading. A project
+  template that overrides ``snapadmin/dashboard.html``, ``audit_diff.html``, ``audit_timeline.html`` or
+  ``language_switcher.html`` keeps working but does not get the change.
+
 * ``/schema/`` also authenticates with the API's authentication classes and answers
   ``Cache-Control: private``: an invalid token sent to it may now get ``401``/``403``.
 
@@ -310,6 +333,11 @@ Fixed
 
 Security
 --------
+
+* **The token form's model picker no longer breaks on, or injects, a verbose name.** The model list was
+  printed unescaped into a single-quoted HTML attribute, so an apostrophe (the French audit log is
+  "Journal d'audit") left the picker empty and markup in a name became part of the page. The names come
+  from code and translations, not from visitors. The picker's selected-model pills are now built as text.
 
 * **Field read guards hold in the admin.** ``api_field_permissions`` was not applied there, and a
   hand-written admin with ``PIIMaskingAdminMixin`` could still be searched and filtered by masked fields.

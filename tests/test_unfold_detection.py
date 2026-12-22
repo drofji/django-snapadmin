@@ -36,6 +36,7 @@ SILENT_BY_DESIGN = {
     "checks.py:_schedule_period_hours": "celery is the optional [celery] extra; no schedule to judge",
     "checks.py:check_api_throttle_classes": "no REST framework installed: nothing serves the API",
     "checks.py:problem": "reported as snapadmin.E037 with the import error",
+    "checks.py:_export_factory_problem": "reported as snapadmin.E038 with the import error",
     "checks.py:check_snap_action_read_only_conflict": "urls.py raises the pointed error for missing API deps",
     "checks.py:check_sharding_strategy": "reported as snapadmin.E014 with the import error",
     "checks.py:_extra_settings_in_play": "Django's own app loading fails first for a listed-but-broken app",

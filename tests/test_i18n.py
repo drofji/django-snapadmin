@@ -342,15 +342,26 @@ class TestDashboardDynamicStringsLocalised:
             assert str(jobs[0]["description"]) == "Описание не указано."
 
     def test_chart_label_survives_an_apostrophe_in_the_translation(self, admin_client):
-        """fr renders "Nombre d'enregistrements" into a single-quoted JS literal.
+        """fr renders "Nombre d'enregistrements" as the chart's series label.
 
         Django marks a ``{% translate %}`` result safe, so the apostrophe went in
-        raw, closed the string early and broke the whole inline <script> — the
-        chart silently never rendered for French users.
+        raw and closed the quoted literal early — the chart silently never
+        rendered for French users. The label now travels in an attribute.
         """
+        from html.parser import HTMLParser
+
+        class Canvas(HTMLParser):
+            label = None
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "canvas":
+                    self.label = dict(attrs).get("data-snap-label")
+
         html = admin_client.get("/dashboard/", HTTP_ACCEPT_LANGUAGE="fr").content.decode()
-        assert "Nombre d\\u0027enregistrements" in html
-        assert "label: 'Nombre d'enregistrements'" not in html
+        parser = Canvas()
+        parser.feed(html)
+        assert parser.label == "Nombre d'enregistrements"
+        assert 'data-snap-label="Nombre d&#x27;enregistrements"' in html
 
     def test_chart_data_is_json_serialisable(self):
         """It is rendered through json_script, so no lazy proxies may survive."""

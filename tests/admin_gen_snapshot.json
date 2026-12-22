@@ -70,6 +70,7 @@
   "mro": [
    "AuditLogAdmin",
    "AuditLogGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -195,6 +196,7 @@
   "mro": [
    "CategoryAdmin",
    "CategoryGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -322,6 +324,7 @@
   "mro": [
    "CustomerAdmin",
    "CustomerGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -440,6 +443,7 @@
   "mro": [
    "CustomerProfileAdmin",
    "CustomerProfileGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -563,6 +567,7 @@
   "mro": [
    "ExchangeRateAdmin",
    "ExchangeRateGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -692,6 +697,7 @@
   "mro": [
    "OrderAdmin",
    "OrderGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -816,6 +822,7 @@
   "mro": [
    "OrderItemAdmin",
    "OrderItemGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -953,6 +960,7 @@
   "mro": [
    "ProductAdmin",
    "ProductGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -1081,6 +1089,7 @@
   "mro": [
    "SearchLogAdmin",
    "SearchLogGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -1323,6 +1332,7 @@
   "mro": [
    "ShowcaseAdmin",
    "ShowcaseGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",
@@ -1461,6 +1471,7 @@
   "mro": [
    "TagAdmin",
    "TagGeneratedAdminBase",
+   "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
    "SnapSaveMixin",

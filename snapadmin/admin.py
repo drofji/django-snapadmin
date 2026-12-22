@@ -293,6 +293,9 @@ class SnapadminAuditLogAdmin(_HiddenFieldsAdminMixin, ModelAdmin):
     #: available through ``manage.py snapadmin_audit_export``.
     timeline_max_entries = 100
 
+    class Media:
+        css = {"all": ["snapadmin/css/audit.css"]}
+
     list_display = [
         "timestamp",
         "action_badge",
@@ -642,6 +645,14 @@ def register_builtin_admins(site: admin.AdminSite | None = None) -> None:
     ]
     if _token_admin_enabled():
         builtins.insert(0, (APIToken, APITokenAdmin))
+
+    from snapadmin.export_admin import SnapExportJobAdmin
+    from snapadmin.exporting import _admin_source_specs
+    from snapadmin.models import SnapExportJob
+
+    # Only with a source offered in the admin: nobody else gets a new menu entry.
+    if _admin_source_specs():
+        builtins.append((SnapExportJob, SnapExportJobAdmin))
     for model, model_admin in builtins:
         if not target.is_registered(model):
             target.register(model, model_admin)

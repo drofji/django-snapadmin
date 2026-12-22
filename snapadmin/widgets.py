@@ -15,6 +15,18 @@ from django.utils.encoding import force_str
 import json
 
 
+def _attribute_json(value) -> str:
+    """``value`` as JSON that cannot end the HTML attribute or open a tag it is printed into.
+
+    The template prints these strings with ``|safe`` inside single-quoted attributes, and a
+    verbose name is free text ("Journal d'audit"). ``\\u00XX`` escapes are still the same JSON.
+    """
+    text = json.dumps(value)
+    for char in "&<>'":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return text
+
+
 class SmartModelSelectorWidget(forms.Widget):
     template_name = "snapadmin/widgets/smart_model_selector.html"
 
@@ -48,9 +60,9 @@ class SmartModelSelectorWidget(forms.Widget):
             elif isinstance(value, list):
                 current_values = value
 
-        context["all_models_json"] = json.dumps(all_models)
+        context["all_models_json"] = _attribute_json(all_models)
         context["current_values"] = current_values
-        context["current_values_json"] = json.dumps(current_values)
+        context["current_values_json"] = _attribute_json(current_values)
         context["name"] = name
         return context
 

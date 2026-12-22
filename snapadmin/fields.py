@@ -2068,6 +2068,11 @@ class SnapStatusBadgeFieldChoice:
         }
         styles.update(style_overrides)
         style_string = "; ".join(f"{k}: {v}" for k, v in styles.items())
+        if get_setting("SNAPADMIN_CSP_STRICT", False):
+            # No style= under a strict policy: admin.js applies it from the data attribute.
+            return format_html(
+                '<a class="snap-badge" data-snap-style="{}">{}</a>', style_string, field_display
+            )
         return format_html('<a style="{}">{}</a>', style_string, field_display)
 
 

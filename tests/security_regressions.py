@@ -374,11 +374,19 @@ REGISTRY: tuple[SecurityFix, ...] = (
             "tests/test_login_checks.py::TestHeartbeatUrl::test_rejected_without_printing_it",
         ),
     ),
+    SecurityFix(
+        "The token form's model picker no longer breaks on, or injects, a verbose name",
+        (
+            "tests/test_csp.py::TestModelPickerEscaping",
+            "tests/test_csp.py::test_no_template_prints_unescaped_json_into_an_attribute",
+            "tests/test_csp.py::test_own_scripts_never_build_markup_from_values",
+        ),
+    ),
 )
 
 #: The registry only grows: a fix leaves it only if the code it guarded is gone,
 #: and then this number goes down in the same change, with the reason.
-REGISTRY_FLOOR = 52
+REGISTRY_FLOOR = 53
 
 
 def node_ids() -> frozenset[str]:

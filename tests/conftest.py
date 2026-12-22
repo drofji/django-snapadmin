@@ -139,6 +139,23 @@ def fresh_elasticsearch_state():
     _forget_es_state()
 
 
+@pytest.fixture(autouse=True)
+def only_this_tests_admin_sites(monkeypatch):
+    """Each test sees the default admin site and the ones it creates itself.
+
+    Django lists every ``AdminSite`` in a ``WeakSet``, and a site and its model
+    admins refer to each other, so a site built by an earlier test stays listed
+    until the garbage collector happens to run. A system check that walks the
+    list then reported that site in an unrelated test, under some orders only.
+    """
+    from weakref import WeakSet
+
+    from django.contrib.admin import site
+
+    site._registry  # resolves the lazy default site
+    monkeypatch.setattr("django.contrib.admin.sites.all_sites", WeakSet([getattr(site, "_wrapped", site)]))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def assert_no_model_leaked_into_the_app_registry():
     """Fail the session if a test left a model class in Django's app registry.

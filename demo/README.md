@@ -117,6 +117,15 @@ It fetches only the ES-mapped columns (`Product` maps `name`/`price`/`available`
 so its large `description` body is skipped); `--limit N` bounds a probe/canary run;
 and `--tune` defaults to `SNAPADMIN_REINDEX_TUNE_DEFAULT` (use `--no-tune` to override).
 
+The demo registers one export source, `product_catalog` (a dict entry of
+`SNAPADMIN_EXPORT_SOURCES`). Start it from the Products admin list (action *Export: Product
+catalogue*; needs Celery; the file is under *Export jobs*), with `POST /api/exports/
+{"source": "product_catalog"}`, or from the command line:
+
+```bash
+python demo/manage.py snapadmin_export --source product_catalog --output /tmp/catalog.csv
+```
+
 Round-trip a bulk import against the same `Category` model export produces —
 column mapping, the natural-key duplicate rule and the crash-safe chunked report
 are all real here, not simulated:
@@ -284,6 +293,12 @@ already scheduled.
 
 Every claim in this section is checkable rather than aspirational — run
 `python manage.py snapadmin_info --section features` and read the ✓/✗ list.
+
+## Content-Security-Policy
+
+`SNAPADMIN_CSP_STRICT=True` draws the status badges without `style=`. `DEMO_CSP_REPORT_ONLY=True`
+(Django 6+) sends a report-only policy, so violations appear in the browser console without blocking
+anything. Unfold needs `'unsafe-eval'` and inline styles, so the policy allows them.
 
 ## Translations
 

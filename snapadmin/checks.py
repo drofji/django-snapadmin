@@ -14,6 +14,7 @@ import inspect
 import os
 import re
 import stat
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -3377,7 +3378,61 @@ def check_api_throttle_classes(app_configs, **kwargs):
     return [Error(message, id="snapadmin.E037") for message in found]
 
 
+_EXPORT_SOURCE_KEYS = frozenset({"factory", "model", "permission", "label", "admin", "masks_pii"})
+
+
+def _export_factory_problem(factory: object) -> str:
+    try:
+        loaded = import_string(factory) if isinstance(factory, str) else factory
+    except ImportError as exc:
+        return f"has a factory that cannot be imported: {exc}"
+    return "" if callable(loaded) else "has a factory that is not callable"
+
+
+def check_export_sources(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E038``: a dict entry of ``SNAPADMIN_EXPORT_SOURCES`` is unusable.
+
+    Plain (factory-only) entries are not checked: they cannot be started over the
+    web, and a broken one fails its job.
+    """
+    registry = get_setting("SNAPADMIN_EXPORT_SOURCES", None) or {}
+    if not isinstance(registry, dict):
+        return [Error("SNAPADMIN_EXPORT_SOURCES must be a dict.", id="snapadmin.E038")]
+
+    def problems(name: object, entry: dict) -> Iterator[str]:
+        # SnapExportJob.source holds 64 characters.
+        if len(str(name)) > 64:
+            yield "has a name longer than 64 characters"
+        for key in sorted(map(str, set(entry) - _EXPORT_SOURCE_KEYS)):
+            yield f"has the unknown key {key!r}"
+        for key in ("factory", "model", "permission"):
+            if not entry.get(key):
+                yield f"has no {key!r}"
+        for key in ("admin", "masks_pii"):
+            if not isinstance(entry.get(key, False), bool):
+                yield f"needs True or False for {key!r}"
+        if entry.get("factory") and (problem := _export_factory_problem(entry["factory"])):
+            yield problem
+        model = entry.get("model")
+        if model:
+            try:
+                apps.get_model(model)
+            except (LookupError, ValueError, AttributeError):
+                yield f"names the unknown model {model!r}"
+        permission = entry.get("permission")
+        if permission and not re.fullmatch(r"\w+\.\w+", str(permission)):
+            yield f"needs 'app_label.codename' as its permission, not {permission!r}"
+
+    return [
+        Error(f"SNAPADMIN_EXPORT_SOURCES[{name!r}] {problem}.", id="snapadmin.E038")
+        for name, entry in registry.items()
+        if isinstance(entry, dict)
+        for problem in problems(name, entry)
+    ]
+
+
 ALL_CHECKS = [
+    check_export_sources,
     check_api_throttle_classes,
     check_analytics_db_alias,
     check_masked_fields,

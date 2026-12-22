@@ -876,6 +876,7 @@ def _build_admin_class(
 ) -> type:
     """The ``ModelAdmin`` class for ``model``; nothing is written to the model."""
     from snapadmin.es import EsManager
+    from snapadmin.export_admin import SnapExportActionsMixin
     from snapadmin.models import (
         DjangoAdminClassAttributeEnum,
         PIIMaskingAdminMixin,
@@ -1041,6 +1042,7 @@ def _build_admin_class(
     extra_mixins = tuple(option("admin_mixins") or [])
     parent_classes = extra_mixins + (
         generated_base,
+        SnapExportActionsMixin,
         PIIMaskingAdminMixin,
         SnapSaveMixin,
         ModelAdmin,

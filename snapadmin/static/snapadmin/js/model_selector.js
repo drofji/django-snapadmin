@@ -60,10 +60,14 @@ document.addEventListener('DOMContentLoaded', function() {
             const pill = document.createElement('div');
             pill.className = 'selected-model-pill bg-gray-100 dark:bg-gray-700 px-3 py-1 rounded-full flex items-center gap-2 border dark:border-gray-600';
             pill.dataset.value = value;
-            pill.innerHTML = `
-                <span class="text-sm">${value}</span>
-                <button type="button" class="remove-model text-red-500 font-bold">&times;</button>
-            `;
+            const label = document.createElement('span');
+            label.className = 'text-sm';
+            label.textContent = value;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'remove-model text-red-500 font-bold';
+            remove.textContent = '\u00d7';
+            pill.append(label, remove);
             pillsContainer.appendChild(pill);
         }
 

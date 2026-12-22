@@ -18,9 +18,11 @@ the optional ``[xlsx]`` extra, and is rejected here with a 400 when it is missin
 rather than accepted as a job that can only fail in the worker.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from django.apps import apps
+from django.core.exceptions import PermissionDenied
 from django.db import models as django_models
 from django.http import FileResponse
 from django.utils import timezone
@@ -30,37 +32,23 @@ from rest_framework.response import Response
 
 from snapadmin.api.authentication import SnapAPIAuthMixin, token_has_permission
 from snapadmin.exporting import (
+    CONTENT_TYPES,
+    _new_export_job,
+    _spec_model,
     export_enabled,
     export_file_name,
+    get_export_source_spec,
     get_export_storage,
+    user_can_start_export_source,
     xlsx_available,
 )
 from snapadmin.masking import _hidden_fields
 from snapadmin.models import APIToken, SnapExportJob
 from snapadmin.registry import is_registered
-from snapadmin.tenancy import (
-    ALL_TENANTS,
-    _bound_api_token,
-    get_current_tenant,
-    is_tenant_scoped,
-)
+from snapadmin.tenancy import _bound_api_token, get_current_tenant
 
 #: JSON-compatible scalar/collection values a filter value may hold.
 FilterValue = str | int | float | bool | list[object] | None
-
-#: Download ``Content-Type`` per export format. An unknown value (a row written
-#: before a format was retired, or by something other than this API) downloads as
-#: a generic binary attachment rather than being mislabelled as text.
-# `str(member)` rather than the member itself: a TextChoices member declared
-# with its label (`CSV = "csv", "CSV"`) is typed as that two-tuple, and a
-# member's str() is its stored value — which is what `job.export_format` holds.
-CONTENT_TYPES: dict[str, str] = {
-    str(SnapExportJob.Format.CSV): "text/csv",
-    str(SnapExportJob.Format.JSON): "application/x-ndjson",
-    str(SnapExportJob.Format.XLSX): (
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    ),
-}
 
 
 def _allowed_filters_for_model(model: type[django_models.Model]) -> dict[str, set[str]]:
@@ -203,6 +191,7 @@ class ExportJobSerializer(serializers.ModelSerializer):
             "model",
             "export_format",
             "filters",
+            "source",
             "status",
             "total_rows",
             "processed_rows",
@@ -216,6 +205,7 @@ class ExportJobSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "source",
             "status",
             "total_rows",
             "processed_rows",
@@ -236,12 +226,54 @@ class ExportJobSerializer(serializers.ModelSerializer):
 class ExportJobCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = SnapExportJob
-        fields = ["app_label", "model", "export_format", "filters"]
+        fields = ["app_label", "model", "export_format", "filters", "source"]
+        extra_kwargs = {
+            "source": {
+                "help_text": "Name of a dict entry of SNAPADMIN_EXPORT_SOURCES; app_label and "
+                "model may then be omitted."
+            }
+        }
+
+    def get_fields(self):
+        fields = super().get_fields()
+        data = getattr(self, "initial_data", None)
+        if isinstance(data, Mapping) and data.get("source"):
+            # Filled in from the source's entry by validate().
+            fields["app_label"].required = False
+            fields["model"].required = False
+        return fields
+
+    def _resolve_source(self, attrs: dict[str, Any]) -> None:
+        """Fill and check ``app_label``/``model`` against the named source."""
+        name = attrs["source"]
+        request = self.context["request"]
+        spec = get_export_source_spec(name)
+        source_model = None if spec is None else _spec_model(spec)
+        # One answer for unknown, plain and forbidden, so names cannot be probed.
+        if (
+            spec is None
+            or source_model is None
+            or not user_can_start_export_source(request.user, spec)
+            or not _can_view(request, source_model._meta.app_label, source_model._meta.object_name)
+        ):
+            raise serializers.ValidationError({"source": f"Unknown export source '{name}'."})
+        opts = source_model._meta
+        errors = {}
+        if attrs.get("app_label", opts.app_label) != opts.app_label:
+            errors["app_label"] = f"Export source '{name}' belongs to {opts.label}."
+        if attrs.get("model", opts.model_name).lower() != opts.model_name:
+            errors["model"] = f"Export source '{name}' belongs to {opts.label}."
+        if errors:
+            raise serializers.ValidationError(errors)
+        # The spelling a token's ``allowed_models`` uses.
+        attrs["app_label"], attrs["model"] = opts.app_label, opts.object_name
 
     def validate_filters(self, value: object) -> dict[str, FilterValue]:
         return _validate_filter_shape(value)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs.get("source"):
+            self._resolve_source(attrs)
         app_label: str = attrs["app_label"]
         model_name: str = attrs["model"]
         try:
@@ -328,26 +360,18 @@ class ExportJobViewSet(
         # therefore a resolvable tenant context) is in hand — run_export_job
         # replays it via snapadmin.tenancy.use_tenant() when the worker
         # actually runs, since a Celery task has no request of its own.
-        model = apps.get_model(
-            serializer.validated_data["app_label"], serializer.validated_data["model"]
-        )
-        tenant_id = ""
-        if is_tenant_scoped(model):
-            current = get_current_tenant()
-            if current is None or current is ALL_TENANTS:
-                return Response(
-                    {
-                        "detail": f"No tenant is bound to this request — {model._meta.label} is "
-                        "tenant-scoped and refuses to create an export job with no "
-                        "tenant assigned."
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            tenant_id = str(current)
-
-        job = SnapExportJob.objects.create(
-            requested_by=request.user, tenant_id=tenant_id, **serializer.validated_data
-        )
+        data = dict(serializer.validated_data)
+        names = (data.pop("app_label"), data.pop("model"))
+        try:
+            job = _new_export_job(
+                apps.get_model(*names),
+                names,
+                requested_by=request.user,
+                tenant=get_current_tenant(),
+                **data,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         run_export.delay(str(job.pk))
 
         job.refresh_from_db()

@@ -1,14 +1,18 @@
-{% extends "admin/base_site.html" %}{% load i18n %}{% comment %}
+{% extends "admin/base_site.html" %}{% load i18n static snapadmin_csp %}{% comment %}
 Per-object audit timeline: every recorded change to one object, newest first,
 each rendered as a field-level diff.
 
 Extends the active admin's base template, so it inherits whichever theme is in
 play (plain Django admin or django-unfold) instead of pinning either one's
-markup. Everything it adds lives in the `content` block; only the diff tables
-carry inline styling (see snapadmin/audit_diff.html).
+markup. Everything it adds lives in the `content` block, styled by
+snapadmin/css/audit.css.
 
 Context is built by SnapadminAuditLogAdmin.timeline_view().
 {% endcomment %}
+
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'snapadmin/css/audit.css' %}" {% snap_csp_nonce %}>
+{% endblock %}
 
 {% block content %}
 <div id="snapadmin-audit-timeline">
@@ -36,9 +40,9 @@ Context is built by SnapadminAuditLogAdmin.timeline_view().
     {% endif %}
 
     {% for item in entries %}
-    <div class="module" style="margin-bottom:1.5rem;padding:.75rem 1rem;border:1px solid rgba(128,128,128,.35);border-radius:.375rem">
-        <h2 style="margin-top:0">{{ item.entry.timestamp }} — {{ item.entry.get_action_display }}</h2>
-        <p style="opacity:.8">
+    <div class="module snap-audit-entry">
+        <h2>{{ item.entry.timestamp }} — {{ item.entry.get_action_display }}</h2>
+        <p class="snap-audit-meta">
             {% blocktranslate trimmed with actor=item.entry.actor_repr|default:_("anonymous") %}
                 by {{ actor }}
             {% endblocktranslate %}

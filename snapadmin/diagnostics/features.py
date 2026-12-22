@@ -507,6 +507,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
             _count(custom_background, "model"),
         ),
         ("write_allowlist", write_allowlist > 0, _count(write_allowlist, "model")),
+        ("strict_csp_markup", bool(get_setting("SNAPADMIN_CSP_STRICT", False)), ""),
         ("delete_guard", bool(get_setting("SNAPADMIN_API_DELETE_GUARD", None)), ""),
         ("decorated_models", decorated > 0, _count(decorated, "plain model")),
         ("show_in_form_default", bool(get_setting("SNAPADMIN_SHOW_IN_FORM_DEFAULT", False)), ""),

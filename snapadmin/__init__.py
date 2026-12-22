@@ -117,6 +117,9 @@ Admin surface
     ``snapadmin.widgets`` · ``snapadmin.nesting`` · ``snapadmin.sanitize``
         Form widgets, nested-app grouping in the sidebar, HTML sanitization for
         wysiwyg values.
+    ``snapadmin.templatetags.snapadmin_csp``
+        ``{% snap_csp_nonce %}`` for Content-Security-Policy nonces; ``SNAPADMIN_CSP_STRICT``
+        draws status badges without ``style=``.
     ``snapadmin.auth_admin`` · ``snapadmin.extra_settings_admin``
         Re-register third-party/built-in admins with the Unfold theme so they
         match the rest of the site: Django's ``User``/``Group``
@@ -171,7 +174,9 @@ APIs
         (views in ``api.schema_views``).
 
     ``snapadmin.api.exports`` · ``snapadmin.exporting``
-        Async row exports; pluggable sources via ``SNAPADMIN_EXPORT_SOURCES``.
+        Async row exports; pluggable sources via ``SNAPADMIN_EXPORT_SOURCES``
+        (a dict entry can be started through REST, ``snapadmin_export`` and,
+        through ``snapadmin.export_admin.SnapExportActionsMixin``, the admin).
     ``snapadmin.importing``
         CSV/NDJSON/XLSX import — the write-side counterpart, mirroring the export
         job's architecture in reverse (``SnapImportJob``, chunked crash-safe
@@ -427,7 +432,7 @@ Tooling
 
 Management commands
     ``snapadmin_info``, ``snapadmin_license_check``, ``snapadmin_reindex``,
-    ``snapadmin_import``, ``snapadmin_audit_export``, ``snapadmin_health_alert``,
+    ``snapadmin_export``, ``snapadmin_import``, ``snapadmin_audit_export``, ``snapadmin_health_alert``,
     ``snapadmin_db_backup``, ``snapadmin_purge_expired_data``, ``snapadmin_send_error_digest``,
     ``snapadmin_restore``, ``snapadmin_rollback``, ``snapadmin_subject_request``,
     ``snapadmin_encryption_key``, ``snapadmin_encrypt_fields``, ``snap_migrate``,

@@ -51,6 +51,12 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
   reads the alert body from `text`.
 
 ### Added
+- Strict Content-Security-Policy support: no inline script or `<style>` in SnapAdmin's pages,
+  `SNAPADMIN_CSP_STRICT` for status badges without `style=`, and `{% snap_csp_nonce %}`.
+- Export sources can be started: a dict entry of `SNAPADMIN_EXPORT_SOURCES` is accepted as `source` by
+  `POST /api/exports/` and, with `admin: True`, is an admin action with a job list and downloads
+  (`snapadmin.E038`). Plain string entries cannot be started over the web.
+- `manage.py snapadmin_export` runs or queues an export without the REST API.
 - `ES_ONLY`: `bulk_upsert()` (with `SnapEsBulkError` for a partial failure) and `es_mget()`.
 - `query=` on `es_filter()`, `es_count()`, `es_scan()`: allowlisted ranges, prefixes, negation; no database
   fallback; `snapadmin.es.query.guard_es_query()` for user input.
@@ -96,6 +102,7 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 - `snapadmin_redact_history` cleans old admin history (dry run by default).
 
 ### Changed
+- Dashboard and audit styles and scripts are static files now: run `collectstatic`.
 - `/schema/` also authenticates like the API and is `Cache-Control: private`; an invalid token sent
   to it may now be refused.
 - CSV import detects the delimiter from the header line (comma, semicolon, tab, pipe; comma wins), honours
@@ -103,6 +110,7 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 - Slack alerts are coloured by severity and escape `&`, `<`, `>` (see *Breaking*).
 
 ### Security
+- The token form's model picker no longer breaks on, or injects, a model's verbose name.
 - Field read guards now hold in the admin and exported columns; hand-written masked admins can no
   longer be probed by search or filters.
 - Export files are no longer written under `MEDIA_ROOT` by default, where a server publishing media

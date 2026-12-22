@@ -1,10 +1,10 @@
-{% load i18n %}<!DOCTYPE html>
+{% load i18n snapadmin_csp %}<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SnapAdmin Demo</title>
-  <style>
+  <style {% snap_csp_nonce %}>
     /* Design tokens — a neutral slate/indigo palette in the spirit of the
        Unfold admin this page links to, kept self-contained (no external CSS,
        fonts or scripts) so the page renders air-gapped and works for an
@@ -290,7 +290,7 @@
     </div>
   </div>
 
-  <script>
+  <script {% snap_csp_nonce %}>
     (function () {
       var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
       function select(tab) {

@@ -169,3 +169,42 @@ td.field-formatted_id a:hover {
     margin: 0;
     padding: 0;
 }
+
+/* ── Connectivity toasts and sidebar badges (snapadmin/js/connectivity.js) ──
+   Here rather than injected by the script: a strict Content-Security-Policy
+   refuses a <style> element created at run time. */
+
+#snapadmin-toasts {
+    position: fixed; top: 12px; right: 12px; z-index: 10000;
+    display: flex; flex-direction: column; gap: 8px; max-width: 360px; pointer-events: none;
+}
+.snap-toast {
+    pointer-events: auto; box-sizing: border-box; padding: 10px 14px; border-radius: 8px;
+    color: #fff; font-weight: 600; font-size: 13px; line-height: 1.35;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22); display: flex; align-items: flex-start; gap: 8px;
+    opacity: 0; transform: translateY(-6px); transition: opacity .2s, transform .2s;
+}
+.snap-toast.snap-toast-in { opacity: 1; transform: translateY(0); }
+.snap-toast-info { background: #2563EB; }
+.snap-toast-warn { background: #DC2626; }
+.snap-toast-success { background: #059669; }
+.snap-toast-close {
+    margin-left: auto; cursor: pointer; opacity: .8; font-weight: 700; background: none;
+    border: 0; color: inherit; font-size: 15px; line-height: 1; padding: 0 2px;
+}
+.snap-conn-badge {
+    display: inline-flex; align-items: center; margin-left: 6px; vertical-align: middle;
+    width: 14px; height: 14px;
+}
+.snap-conn-badge svg { width: 14px; height: 14px; }
+.snap-sync-badge { color: #10b981; }
+body.snap-offline .snap-sync-badge svg { animation: snap-spin 1s linear infinite; }
+.snap-save-disabled { opacity: .5; pointer-events: none; cursor: not-allowed; }
+@keyframes snap-spin { to { transform: rotate(360deg); } }
+
+/* ── Saved-objects panel (snapadmin/js/offline.js) ───────────────────────── */
+
+.snap-offline-title { font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.snap-offline-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+.snap-offline-line { opacity: .85; }
+.snap-offline-pending { margin-top: 6px; color: #fbbf24; }

@@ -26,7 +26,7 @@ from snapadmin.checks import check_builtin_admins_registered
 
 #: Package models deliberately offered no admin, with the reason.
 NO_ADMIN_BY_DESIGN = {
-    "SnapExportJob": "an operational record, created and read through the export endpoints and commands",
+    "SnapExportJob": "an operational record; its read-only admin is added only for an admin export source",
     "SnapImportJob": "an operational record, created and read through snapadmin_import and its job",
     "SnapReindexJob": "an operational record, created and read through the reindex endpoints and command",
 }
@@ -49,6 +49,7 @@ def site():
 
 class TestRegisterBuiltinAdmins:
     @override_settings(SNAPADMIN_TOKEN_ADMIN_ENABLED=True)
+    @override_settings(SNAPADMIN_EXPORT_SOURCES={})
     def test_it_registers_the_error_log_the_audit_log_and_the_tokens(self, site):
         from snapadmin.models import APIToken, ErrorEvent, SnapadminAuditLog
 

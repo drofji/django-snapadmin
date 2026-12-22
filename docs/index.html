@@ -315,6 +315,7 @@
       <li><a href="#license-check">Licence Audit</a></li>
       <li><a href="#i18n">Internationalization</a></li>
       <li><a href="#theming">Theming &amp; Styles</a></li>
+      <li><a href="#csp">Content-Security-Policy</a></li>
       <li><a href="#extending">Extending &amp; Overriding</a></li>
       <li><a href="#migration-guides">Migration Guides</a></li>
       <li><a href="#ai-assistants">llms.txt &amp; Module Map</a></li>
@@ -5430,6 +5431,55 @@ def product_catalog_source(job):
   value, user)</code>, the same choke point the built-in source goes through, so
   <a href="#masking-rules">configured rules</a> apply to your rows too.</p>
 
+  <p>A plain <code>"name": "dotted.path"</code> entry (default registry: empty) works from code and from
+  <a href="#export-command"><code>snapadmin_export</code></a> only. To start a source through REST or the
+  admin, write its entry as a dict:</p>
+  <pre><code>SNAPADMIN_EXPORT_SOURCES = {
+    "product_catalog": {
+        "factory": "myapp.exports.product_catalog_source",  # required
+        "model": "shop.Product",              # required
+        "permission": "shop.view_product",    # required
+        "label": "Product catalogue",         # default: the name
+        "admin": True,                        # default False: offer it as an admin action
+        "masks_pii": False,                   # default False: the runner masks
+    },
+}</code></pre>
+  <ul>
+    <li>Starting it takes the entry's <code>permission</code> <strong>and</strong> <code>view</code> on its
+    <code>model</code> (an API token also needs the model in <code>allowed_models</code>).</li>
+    <li><code>POST /api/exports/ {"source": "product_catalog"}</code>: <code>app_label</code> and
+    <code>model</code> may be omitted; other values are a <code>400</code>. An unknown name, a plain entry
+    and a missing permission all answer <code>400</code> with <code>Unknown export source 'x'.</code></li>
+    <li>With <code>masks_pii</code> false, every column named like a masked field of <code>model</code> is
+    masked for the job's requester. <strong>A renamed or combined column cannot be recognised</strong>:
+    mask it in the source and set <code>"masks_pii": True</code> only when the source masks everything.</li>
+    <li>Columns guarded by <code>api_field_permissions</code> are left out by name, as in the ORM export.</li>
+    <li>A source must apply <code>job.filters</code>, or it exports more than was asked for.</li>
+    <li>An incomplete or unusable dict entry is <code>snapadmin.E038</code>. A name is at most 64
+    characters.</li>
+  </ul>
+
+  <h4 id="export-command"><code>manage.py snapadmin_export</code></h4>
+  <pre><code>python manage.py snapadmin_export --model shop.Product --format json --filters '{"available": true}' --output products.json
+python manage.py snapadmin_export --source product_catalog --user alice --background</code></pre>
+  <p>Options: <code>--model app.Model</code> (optional for a dict source), <code>--source</code>,
+  <code>--format csv|json|xlsx</code> (default <code>csv</code>), <code>--filters</code> (JSON object),
+  <code>--user</code>, <code>--tenant</code>, <code>--output</code>, <code>--background</code> (queue through
+  Celery). Without <code>--user</code> there is no requester: masked fields are masked and guarded columns
+  are left out; with it, that user must hold the permissions. <code>--tenant</code> is required for a
+  tenant-scoped model and refused otherwise. A failed job exits non-zero.
+  <code>SNAPADMIN_EXPORT_ENABLED</code> controls the web surfaces only: the command works without it.</p>
+
+  <h4 id="export-admin">Export actions and job list in the admin</h4>
+  <p>Each <code>"admin": True</code> source adds the action <em>Export: label</em> to its model's admin, for
+  users who may start it. It creates a CSV job with <code>filters={"pk__in": [selected keys]}</code> (at
+  most 10,000 rows) and queues it; without Celery, or without a single bound tenant for a tenant-scoped
+  model, it shows an error and creates nothing. Generated admins have it; a hand-written one inherits
+  <code>snapadmin.export_admin.SnapExportActionsMixin</code>. While such a source exists, a read-only
+  <em>Export jobs</em> list with downloads is registered. Staff see it when they hold
+  <code>snapadmin.view_snapexportjob</code> or may start an admin source; they see only their own jobs
+  (superusers all), and only of the bound tenant or of no tenant. Downloads work without the REST API.</p>
+
   <!-- ── Database Sharding ────────────────────────────────────────────────── -->
   <h2 id="sharding">🗄️ Database Sharding &amp; Replica Routing</h2>
   <p>A separate, more general mechanism from the single-alias read-replica routing above — for a
@@ -5923,6 +5973,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>SNAPADMIN_THEME_AUTH_ADMIN</code></td><td><code>True</code></td><td>With the optional Unfold theme installed, re-register Django's stock <code>User</code>/<code>Group</code> admins with Unfold's theme and forms (see <a href="#themed-auth-admin">Themed auth admin</a>)</td></tr>
     <tr><td><code>SNAPADMIN_SHOW_IN_FORM_DEFAULT</code></td><td><code>False</code></td><td>Project-wide default for every <code>Snap*Field</code>'s <code>show_in_form</code> — raise it when adopting SnapAdmin onto models that never set the flag per field; an explicit per-field value still wins (<code>snapadmin.W015</code> flags a model whose form would render empty regardless of the cause)</td></tr>
     <tr><td><code>SNAPADMIN_CONNECTIVITY_ENABLED</code></td><td><code>False</code></td><td>Load the admin-wide health-poll/save-guard/sidebar-badge layer (<code>snapadmin/js/connectivity.js</code>) — only takes effect when at least one registered model also has <code>offline_mode = True</code> (see <a href="#offline">Offline Mode</a>)</td></tr>
+    <tr><td><code>SNAPADMIN_CSP_STRICT</code></td><td><code>False</code></td><td>Draw <code>SnapStatusBadgeField</code> badges without <code>style=</code>, for a strict <a href="#csp">Content-Security-Policy</a></td></tr>
     <tr><td><code>SNAPADMIN_API_THROTTLE_CLASSES</code></td><td><code>[]</code></td><td>Extra DRF throttle classes (dotted paths or classes) for the API endpoints, e.g. <code>["myproject.throttles.TenantThrottle"]</code> (<a href="#api-throttle-classes">Throttles</a>); a bad entry is <code>snapadmin.E037</code></td></tr>
     <tr><td><code>SNAPADMIN_SCHEMA_PER_CALLER</code></td><td><code>False</code></td><td><code>True</code> narrows the whole OpenAPI schema to the caller (<a href="#api-schema-per-caller">per caller</a>); <code>@snap_action</code> entries are always per caller</td></tr>
     <tr><td><code>SNAPADMIN_LIMITS_CACHE_ALIAS</code></td><td><code>"default"</code></td><td>Which <code>CACHES</code> entry <code>snapadmin.limits.reserve()</code> stores its window/concurrency/cooldown counters in — point it at a shared backend before relying on quotas across more than one worker process (see <a href="#quotas">Quotas &amp; Rate Limits</a>)</td></tr>
@@ -5973,7 +6024,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
   <h3>Export</h3>
   <table>
     <tr><th>Variable</th><th>Default</th><th>Description</th></tr>
-    <tr><td><code>SNAPADMIN_EXPORT_ENABLED</code></td><td><code>True</code></td><td>Enable the async background export API (<code>/api/exports/</code>)</td></tr>
+    <tr><td><code>SNAPADMIN_EXPORT_ENABLED</code></td><td><code>True</code></td><td>Enable the web export surfaces (<code>/api/exports/</code> and the <a href="#export-admin">admin actions</a>)</td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_CHUNK_SIZE</code></td><td><code>1000</code></td><td>Rows per export chunk (progress + resume granularity)</td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_DIR</code></td><td><code>BASE_DIR/snapadmin_exports</code></td><td>Private directory of the export working files and the default storage's root (mode <code>0700</code> when created by default; the current working directory replaces a missing <code>BASE_DIR</code>). Keep it outside <code>MEDIA_ROOT</code> / <code>STATIC_ROOT</code> (<code>snapadmin.W039</code>). Web and worker processes must see the same directory — in separate containers, a shared private volume, e.g. <code>SNAPADMIN_EXPORT_DIR = "/srv/private/exports"</code>. Files written before 0.1.0b12 under <code>MEDIA_ROOT/snapadmin_exports</code> are still served and purged while neither this nor <code>SNAPADMIN_EXPORT_STORAGE</code> is set</td></tr>
     <tr><td><code>SNAPADMIN_EXPORT_STORAGE</code></td><td>—</td><td>Dotted path to a <code>Storage</code> subclass export files are published to and downloaded from; unset uses local <code>FileSystemStorage</code> rooted at <code>SNAPADMIN_EXPORT_DIR</code></td></tr>
@@ -7082,6 +7133,24 @@ path("i18n/", include("django.conf.urls.i18n")),</code></pre>
     Unfold's own translation for a string is available.
   </div>
 
+  <!-- ── Content-Security-Policy ─────────────────────────────────────────────── -->
+  <h2 id="csp">🛡️ Content-Security-Policy</h2>
+  <p>SnapAdmin's own pages carry no inline script, inline <code>&lt;style&gt;</code> or event-handler attribute. One setting removes the last <code>style=</code> attributes, those of the status badges:</p>
+  <pre><code>SNAPADMIN_CSP_STRICT = True   # default: False</code></pre>
+  <p>The badge is then <code>&lt;a class="snap-badge" data-snap-style="..."&gt;</code> and <code>snapadmin/js/admin.js</code> applies the style. A page of your own that shows badges must load that script and may call <code>window.SnapAdminApplyStyles(root)</code> after adding rows.</p>
+  <ul>
+    <li><strong>Stock Django admin:</strong> with the setting on, SnapAdmin's dashboard, changelist, add form, audit timeline and token form work under <code>default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'</code>. The browser suite checks those pages.</li>
+    <li><strong>Nonce-only or <code>strict-dynamic</code> policies:</strong> not possible on Django 5.2 and 6.0 admin pages, because Django's own tags carry no nonce. Django 6.1 adds them. SnapAdmin's own tags already carry it.</li>
+    <li><strong>django-unfold:</strong> needs <code>'unsafe-eval'</code> (Alpine) and inline styles. SnapAdmin cannot change that.</li>
+    <li><strong>Not covered:</strong> GraphiQL, Swagger UI, ReDoc, CKEditor, and markup your project returns from <code>safe_html</code> columns or template overrides.</li>
+  </ul>
+  <p>Django 5.2 has no built-in CSP; use <code>django-csp</code> there. On Django 6 a nonce policy looks like this:</p>
+  <pre><code>from django.utils.csp import CSP
+
+MIDDLEWARE += ["django.middleware.csp.ContentSecurityPolicyMiddleware"]
+SECURE_CSP = {"script-src": [CSP.SELF, CSP.NONCE], "style-src": [CSP.SELF, CSP.NONCE]}</code></pre>
+  <p>Use it only where every tag on the page has a nonce (see above). In your own templates <code>{% load snapadmin_csp %}</code> gives <code>{% snap_csp_nonce %}</code>, which renders <code>nonce="..."</code> from django-csp or Django 6, and nothing without them. The demo sends a report-only policy with <code>DEMO_CSP_REPORT_ONLY=True</code>.</p>
+
   <!-- ── Theming & Styles ───────────────────────────────────────────────────── -->
   <h2 id="theming">🎨 Theming &amp; Styles</h2>
   <p>SnapAdmin ships its admin styling as three layers: one shared sheet plus <strong>exactly one</strong> theme layer, so an install that doesn't use Unfold gets a modern form layout, and an install that does is never fought by one.</p>
@@ -7310,7 +7379,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E037</code> and
+    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E038</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

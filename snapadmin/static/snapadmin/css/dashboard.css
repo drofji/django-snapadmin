@@ -1,0 +1,266 @@
+/* SnapAdmin dashboard. A file rather than a <style> block, so a strict Content-Security-Policy
+   (style-src 'self') allows it. */
+
+:root {
+    --bg-color: #f8fafc;
+    --container-bg: #ffffff;
+    --text-primary: #1e293b;
+    --text-secondary: #64748b;
+    --accent-color: #3b82f6;
+    --accent-hover: #2563eb;
+    --border-color: #e2e8f0;
+    --card-bg: #ffffff;
+    --shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+
+body {
+    font-family: 'Inter', -apple-system, sans-serif;
+    background-color: var(--bg-color);
+    color: var(--text-primary);
+    margin: 0;
+    padding: 2rem;
+    line-height: 1.5;
+}
+
+.container {
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 3rem;
+}
+
+.header h1 {
+    font-size: 2.25rem;
+    font-weight: 800;
+    margin: 0;
+    background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.section {
+    background: var(--container-bg);
+    border-radius: 1rem;
+    padding: 2rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow);
+    border: 1px solid var(--border-color);
+}
+
+.section-title {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 1.5rem;
+}
+
+.card {
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    padding: 1.5rem;
+    border-radius: 0.75rem;
+    text-decoration: none;
+    color: var(--text-primary);
+    transition: all 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.card:hover {
+    border-color: var(--accent-color);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1);
+}
+
+.card i {
+    font-size: 2rem;
+    color: var(--accent-color);
+}
+
+.card span {
+    font-weight: 600;
+    font-size: 0.875rem;
+}
+
+.models-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 1rem;
+}
+
+.model-card {
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    padding: 1rem;
+    border-radius: 0.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    text-decoration: none;
+    color: inherit;
+    transition: background 0.2s;
+}
+
+.model-card:hover {
+    background: var(--bg-color);
+}
+
+.model-info h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.model-info span {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.model-count {
+    background: var(--bg-color);
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--accent-color);
+}
+
+.status-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.status-badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.125rem 0.625rem;
+    border-radius: 9999px;
+}
+
+.status-online { background: #dcfce7; color: #166534; }
+.status-offline { background: #fee2e2; color: #991b1b; }
+.status-disabled { background: #f1f5f9; color: #64748b; }
+
+.es-badge {
+    font-size: 0.625rem;
+    font-weight: 700;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.es-db_only { background: #f1f5f9; color: #475569; }
+.es-dual    { background: #dbeafe; color: #1d4ed8; }
+.es-es_only { background: #ede9fe; color: #6d28d9; }
+
+.retention-badge {
+    font-size: 0.625rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    white-space: nowrap;
+}
+
+.model-badges {
+    display: flex;
+    gap: 4px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+
+.cron-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+}
+.cron-table th {
+    text-align: left;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 2px solid var(--border-color);
+}
+.cron-table td {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: top;
+}
+.cron-table tr:last-child td { border-bottom: none; }
+.cron-task { font-family: monospace; color: #4f46e5; font-size: 0.75rem; }
+.cron-schedule { font-family: monospace; color: #0891b2; font-size: 0.75rem; }
+.cron-desc { color: var(--text-secondary); font-size: 0.75rem; }
+
+.api-info {
+    background: #eff6ff;
+    border-left: 4px solid #3b82f6;
+    padding: 1rem;
+    border-radius: 0.5rem;
+    margin-top: 1rem;
+}
+
+.api-info h4 {
+    margin: 0 0 0.5rem 0;
+    color: #1e40af;
+}
+
+.api-info p {
+    margin: 0;
+    font-size: 0.875rem;
+    color: #1e3a8a;
+}
+
+.footer {
+    text-align: center;
+    margin-top: 4rem;
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+.dashboard-layout {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 2rem;
+}
+
+@media (max-width: 992px) {
+    .dashboard-layout { grid-template-columns: 1fr; }
+}
+/* Accessibility (WCAG 2.1 AA): keyboard skip link + visible focus ring */
+.skip-link { position: absolute; left: -999px; top: 0; background: #111827; color: #fff;
+    padding: .6rem 1rem; border-radius: 0 0 6px 0; z-index: 1000; }
+.skip-link:focus { left: 0; }
+a:focus-visible, .card:focus-visible, .model-card:focus-visible, button:focus-visible {
+    outline: 3px solid #2563eb; outline-offset: 2px; }
+
+.header-group { display: flex; align-items: center; gap: 1rem; }
+.header-logo { width: 48px; height: 48px; }
+.github-link { color: var(--text-primary); display: inline-flex; }
+.chart-canvas { max-height: 300px; }
+.api-info-graphql { background: #f5f3ff; border-left-color: #8b5cf6; }
+.api-info-graphql h4 { color: #5b21b6; }
+.api-info-graphql p { color: #4c1d95; }
