@@ -1,7 +1,7 @@
 """
 tests/test_version_sync.py
 
-The project version lives in six places in the repo, plus a handful of
+The project version lives in several places in the repo, plus a handful of
 release-state sites (``README.md``, ``docs/releases/``, ``CHANGELOG.md``).
 During the 0.1.0b7 release these were briefly inconsistent: ``docs/index.html``
 announced b7 while ``pyproject.toml``, ``SECURITY.md`` and three other sites
@@ -52,8 +52,8 @@ def _assert_site_matches(found: str, site: str) -> None:
     )
 
 
-class TestSixVersionSites:
-    """The six sites `/release` and #AUDIT1a both enumerate."""
+class TestVersionSites:
+    """Every place that states the current version."""
 
     def test_security_md_supported_versions_row(self):
         text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
@@ -87,6 +87,19 @@ class TestSixVersionSites:
         text = DOCS_INDEX.read_text(encoding="utf-8")
         site = "docs/index.html page footer"
         found = _find(r"SnapAdmin v([^\s]+) — MIT License", text, site)
+        _assert_site_matches(found, site)
+
+    def test_docs_index_startup_report_sample(self):
+        text = DOCS_INDEX.read_text(encoding="utf-8")
+        site = "docs/index.html startup report sample"
+        found = _find(r"<pre><code>SnapAdmin ([^\s]+) · Django", text, site)
+        _assert_site_matches(found, site)
+
+    @pytest.mark.parametrize("path", ["llms.txt", "docs/llms.txt"])
+    def test_llms_txt_summary(self, path):
+        text = (REPO_ROOT / path).read_text(encoding="utf-8")
+        site = f"{path} summary line"
+        found = _find(r"^> .*?\(`(\d[^`]*)`\)", text, site)
         _assert_site_matches(found, site)
 
     def test_pyproject_toml_is_the_version_that_gets_checked(self):

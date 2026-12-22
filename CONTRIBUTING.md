@@ -176,7 +176,7 @@ three detection methods map directly onto kinds of test:
 | Poka-yoke method | What it checks | In this repository |
 |---|---|---|
 | **Contact** — the part's shape is wrong | the *structure* of code or tests | `tests/test_assertions_can_fail.py` reads the suite with `ast` and rejects assertions that cannot fail; `tests/test_public_surface_snapshot.py` diffs every top-level name against a frozen snapshot; mypy (blocking) rejects a wrong type shape; Django system checks reject a misconfiguration at startup instead of at the first request |
-| **Fixed-value** — the count is wrong | a number that must match exactly | `tests/test_query_counts.py` (queries at two row counts); the security-regression registry floor (`tests/test_security_regressions.py`); the frozen `# pragma: no cover` ceiling (`tests/test_testing_docs_truth.py`); the version in six places (`tests/test_version_sync.py`) |
+| **Fixed-value** — the count is wrong | a number that must match exactly | `tests/test_query_counts.py` (queries at two row counts); the security-regression registry floor (`tests/test_security_regressions.py`); the frozen `# pragma: no cover` ceiling (`tests/test_testing_docs_truth.py`); the version in every place that states it (`tests/test_version_sync.py`) |
 | **Motion-step** — a step was skipped | that every step of a flow happens, in order | `tests/test_critical_path_smoke.py` (admin form POST → row → audit entry → REST read); `python scripts/gates.py` (every CI gate; one that cannot run is never a pass); a release is push → CI green → tag, never a tag first |
 
 The rules that follow from it:
@@ -318,12 +318,17 @@ API token is stored in the repository**. Configure it once:
 
 1. Bump `version` in `pyproject.toml` (PEP 440: `0.1.0a7`, `0.1.0b1`, `1.0.0`). PyPI rejects
    re-uploads of an existing version.
-2. Finalize `docs/releases/Unreleased.txt` into `docs/releases/X.Y.Z.txt`, and update the version
-   badge/footer in `docs/index.html`. Add a `docs/migrations/` guide only if this release needs one
+2. Finalize `docs/releases/Unreleased.txt` into `docs/releases/X.Y.Z.txt` and start a fresh
+   `Unreleased.txt`; turn `## Unreleased` in `CHANGELOG.md` into `## X.Y.Z — date` below a new, empty
+   one. Then update every place that states the version: `SECURITY.md` (supported versions),
+   `llms.txt` and its copy `docs/llms.txt`, and in `docs/index.html` the sidebar badge, the
+   "What's New" box (text included), the `snapadmin_info` and startup report samples and the footer.
+   `tests/test_version_sync.py` fails for each one that is missed. Add a `docs/migrations/` guide only if this release needs one
    (see `docs/migrations/README.md`).
-3. Commit, then tag and push:
+3. Commit and push, wait until the **Tests** workflow is green on that commit, then tag:
    ```bash
    git push origin main
+   # only after green CI:
    git tag v0.1.0a7 && git push origin v0.1.0a7
    ```
 4. Watch the **Publish to PyPI** workflow run. Once green, confirm the new version at

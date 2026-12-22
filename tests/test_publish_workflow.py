@@ -50,3 +50,29 @@ def test_every_release_job_waits_for_the_gate(jobs, name):
         chain.append(jobs[chain[-1]]["needs"])
 
     assert chain[-1] == "stable-gate"
+
+
+def test_no_failure_can_be_ignored_on_the_way_to_pypi(jobs):
+    """PyPI never takes a version back: a red or cancelled job must stop the release."""
+    tests = yaml.safe_load((WORKFLOW.parent / "test.yml").read_text(encoding="utf-8"))["jobs"]
+    assert jobs["test"]["uses"] == "./.github/workflows/test.yml"
+
+    for name, job in {**tests, **jobs}.items():
+        assert "continue-on-error" not in job, name
+        for step in job.get("steps", []):
+            assert "continue-on-error" not in step, (name, step.get("name"))
+    for name, job in jobs.items():
+        # always(), failure() and !cancelled() would run a job after a failed one.
+        assert job.get("if", "startsWith(github.ref, 'refs/tags/')") == (
+            "startsWith(github.ref, 'refs/tags/')"
+        ), name
+
+
+def test_only_this_workflow_can_upload():
+    uploading = [
+        path.name
+        for path in WORKFLOW.parent.glob("*.yml")
+        if "pypi-publish" in path.read_text(encoding="utf-8")
+        or "twine upload" in path.read_text(encoding="utf-8")
+    ]
+    assert uploading == ["publish.yml"]
