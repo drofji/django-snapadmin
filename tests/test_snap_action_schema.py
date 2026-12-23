@@ -9,7 +9,7 @@ from rest_framework import serializers
 from rest_framework.test import APIClient
 from rest_framework.views import APIView
 
-from demo.apps.shop.models import ExchangeRate, Order, Product
+from demo.apps.shop.models import Customer, ExchangeRate, Order, Product
 from snapadmin.api import schema_views
 from snapadmin.api.schema import SnapSchemaGenerator
 from snapadmin.api.views import snap_action
@@ -272,6 +272,63 @@ class TestPerCaller:
         assert enums["model_name"] == ["Order"]
         assert "get" not in generic
         assert "/api/tokens/" in paths
+
+
+HISTORY = "/api/history/{app_label}/{model_name}/{object_id}/"
+RESTORE = HISTORY + "{version_id}/restore/"
+REPORTS = "/api/reports/{app_label}/{model_name}/"
+REPORT = REPORTS + "{name}/"
+
+
+def models_of(paths, path):
+    """The models an operation names, ``None`` when it names none."""
+    [operation] = paths[path].values()
+    enums = {p["name"]: p["schema"].get("enum") for p in operation["parameters"]}
+    return enums["model_name"]
+
+
+@pytest.mark.django_db
+class TestHistoryAndReports:
+    """They answer for a few models only, so the schema names those."""
+
+    @pytest.mark.parametrize("per_caller", [False, True])
+    def test_only_models_that_answer_are_listed(
+        self, settings, monkeypatch, superuser_client, per_caller
+    ):
+        settings.SNAPADMIN_SCHEMA_PER_CALLER = per_caller
+        paths = schema(superuser_client)["paths"]
+        assert models_of(paths, HISTORY) == models_of(paths, RESTORE) == ["Customer", "Order"]
+        assert models_of(paths, REPORTS) == models_of(paths, REPORT) == ["Order", "Product"]
+
+        # A model answering 405 leaves the list; without any model the path goes.
+        monkeypatch.setattr(Order, "api_http_method_names", ["get"], raising=False)
+        monkeypatch.setattr(Customer, "api_http_method_names", ["post"], raising=False)
+        monkeypatch.setattr(Product, "api_http_method_names", ["post"], raising=False)
+        paths = schema(superuser_client)["paths"]
+        assert models_of(paths, HISTORY) == ["Order"]
+        assert models_of(paths, RESTORE) == ["Customer"]
+        assert models_of(paths, REPORTS) == ["Order"]
+
+        monkeypatch.setattr(Order, "api_http_method_names", ["post"], raising=False)
+        assert not {HISTORY, REPORTS, REPORT} & set(schema(superuser_client)["paths"])
+
+    def test_the_caller_sees_only_what_they_may_use(self, django_user_model):
+        user = django_user_model.objects.create_user("viewer")
+        user.user_permissions.add(Permission.objects.get(codename="view_order"))
+        paths = schema(token_client(user))["paths"]
+        assert models_of(paths, HISTORY) == ["Order"]
+        assert RESTORE not in paths
+
+    def test_an_anonymous_reader_learns_no_model_names(self, settings, anon_client):
+        paths = schema(anon_client)["paths"]
+        assert models_of(paths, HISTORY) is None and models_of(paths, REPORT) is None
+        settings.SNAPADMIN_SCHEMA_PER_CALLER = True
+        assert not {HISTORY, RESTORE, REPORTS, REPORT} & set(schema(anon_client)["paths"])
+
+    def test_without_a_request_every_answering_model_is_listed(self):
+        paths = SnapSchemaGenerator().get_schema(public=True)["paths"]
+        assert models_of(paths, HISTORY) == ["Customer", "Order"]
+        assert models_of(paths, REPORTS) == ["Order", "Product"]
 
 
 @pytest.mark.django_db

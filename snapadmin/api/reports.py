@@ -36,6 +36,20 @@ class ReportViewSet(SnapAPIAuthMixin, viewsets.ViewSet):
     permission_classes = [permissions.IsAuthenticated, TokenModelPermission]
     throttle_classes = [SnapAnonRateThrottle, SnapUserRateThrottle]
 
+    @staticmethod
+    def _snap_serves(model: Any, action: str, request: Any) -> bool:
+        """Whether ``model`` has a report to show, to ``request``'s caller if given."""
+        if _refuses_get(model):
+            return False
+        declared = reports.reports_for(model)
+        if request is None:
+            return bool(declared)
+        token = request.auth if isinstance(request.auth, APIToken) else None
+        return any(
+            reports.report_allowed(report, model, request.user, api=True, token=token)
+            for report in declared
+        )
+
     def _model(self) -> Any:
         try:
             model = apps.get_model(self.kwargs["app_label"], self.kwargs["model_name"])

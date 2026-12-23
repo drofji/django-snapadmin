@@ -1,4 +1,6 @@
 
+import os
+
 import pytest
 from decimal import Decimal
 
@@ -360,3 +362,17 @@ def pytest_collection_modifyitems(items):
     for item in items:
         if is_security_regression(item.nodeid, registered):
             item.add_marker(pytest.mark.security_regression)
+
+
+def pytest_terminal_summary(terminalreporter):
+    """On GitHub Actions, name each failed test in an annotation: those are readable
+    without signing in, unlike the job log."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    reports = [*terminalreporter.getreports("failed"), *terminalreporter.getreports("error")]
+    for report in reports[:10]:  # GitHub shows ten per step
+        crash = getattr(report.longrepr, "reprcrash", None)
+        text = f"{report.nodeid}: {crash.message if crash else report.longreprtext}"[:1000]
+        for raw, escaped in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+            text = text.replace(raw, escaped)
+        terminalreporter.write_line(f"::error title=Failed test::{text}")

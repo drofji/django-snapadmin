@@ -713,9 +713,24 @@ class _SaveRowsRejected(Exception):
         self.parent = parent
 
 
-def _resync_es(rows: list[tuple[Any, Any, bool]]) -> None:
-    """Bring the Elasticsearch mirror back in line with a rolled-back save: a row
-    that existed is indexed again, the document of a new one is removed."""
+def _remember_es_only(request, row: Any) -> None:
+    """Keep the stored state of an ``ES_ONLY`` row about to be written: no database
+    transaction covers it, so a refusing ``save_rows`` needs it to undo the write."""
+    if not getattr(request, "_snap_may_undo", False):
+        return
+    if getattr(row, "es_storage_mode", None) != EsStorageMode.ES_ONLY:
+        return
+    before = request.__dict__.setdefault("_snap_es_only_before", {})
+    for stored in type(row).es_mget([row.pk]).values():
+        before.setdefault((type(row), str(row.pk)), stored)
+
+
+def _resync_es(
+    rows: list[tuple[Any, Any, bool]], es_only_before: dict[tuple[Any, str], Any] | None = None
+) -> None:
+    """Bring Elasticsearch back in line with a rolled-back save: a row that existed
+    is indexed again (an ``ES_ONLY`` one from ``es_only_before``), the document of a
+    new one is removed."""
     for model, pk, existed in rows:
         if not (registry.is_es_mirrored(model) and model._es_mirrors()):
             continue
@@ -723,6 +738,13 @@ def _resync_es(rows: list[tuple[Any, Any, bool]]) -> None:
             model.delete_pks_from_es([pk])
         elif model.es_storage_mode != EsStorageMode.ES_ONLY:
             model.index_pks_in_es([pk])
+        elif stored := (es_only_before or {}).get((model, str(pk))):
+            try:
+                stored.index_in_es()
+            except SnapEsUnavailable as exc:
+                logger.error(
+                    "es_only_undo_failed", model=model.__name__, pk=str(pk), error=str(exc)
+                )
 
 
 class SnapSaveMixin:
@@ -758,7 +780,10 @@ class SnapSaveMixin:
         except _SaveRowsRejected as rejected:
             # Raised through Django's transaction, so the parent is rolled back too.
             # Elasticsearch has no transaction: put its documents back by hand.
-            _resync_es([rejected.parent, *getattr(request, "_snap_saved_rows", ())])
+            _resync_es(
+                [rejected.parent, *getattr(request, "_snap_saved_rows", ())],
+                getattr(request, "_snap_es_only_before", None),
+            )
             for message in rejected.error.messages:
                 self.message_user(request, message, messages.ERROR)
             return HttpResponseRedirect(request.get_full_path())
@@ -768,6 +793,7 @@ class SnapSaveMixin:
         # The one view whose POST also writes the inlines' rows.
         inlines = [*self.inlines, *self.get_inlines(request, None)]
         written = [inline.model for inline in inlines]
+        request._snap_may_undo = any(hasattr(inline, "save_rows") for inline in inlines)
         return self._report_es_failure(request, view, *args, also_writes=written, **kwargs)
 
     def delete_view(self, request, *args, **kwargs):
@@ -888,6 +914,8 @@ class SnapSaveMixin:
             audit.record_audit(request, audit.CREATE, obj, created or None)
             return
         from snapadmin import audit
+
+        _remember_es_only(request, obj)
 
         change_lines = []
         changes = {}
@@ -1031,6 +1059,7 @@ class SnapSaveMixin:
             for deleted in formset.deleted_objects:
                 audit.record_audit(request, audit.DELETE, deleted, None)
                 saved.append((type(deleted), deleted.pk, True))
+                _remember_es_only(request, deleted)
                 deleted.delete()
 
             for instance in instances:
@@ -1038,6 +1067,8 @@ class SnapSaveMixin:
                     self._stamp_tenant(instance)
                     created.append(instance)
                 existed = not instance._state.adding
+                if existed:
+                    _remember_es_only(request, instance)
                 instance.save()
                 saved.append((type(instance), instance.pk, existed))
             formset.save_m2m()

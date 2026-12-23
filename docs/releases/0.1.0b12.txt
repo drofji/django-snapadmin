@@ -126,7 +126,8 @@ Added
 * **``register_inline()``** (``snapadmin.admin``) adds an inline to the admin of another app's model, read
   per request (``register_inline("shop.Product", ReviewInline)``). New checks ``E045`` and ``W056``.
 * **``save_rows`` on an inline** saves its rows through your own function instead of the ORM; SnapAdmin
-  writes the audit rows afterwards, and a ``ValidationError`` rolls the whole change form back. ``W057``
+  writes the audit rows afterwards, and a ``ValidationError`` rolls the whole change form back,
+  documents of ``ES_ONLY`` rows included. ``W057``
   reports an admin that would never call it.
 * **Step forms for end users**: ``SnapWizardView`` and ``WizardStep`` (``snapadmin.wizard``) collect
   several forms behind one URL in the session and pass them to ``done()`` together. No new dependency;
@@ -172,7 +173,8 @@ Added
 * **``@snap_action`` in OpenAPI.** New keywords ``input``, ``output``, ``summary``, ``description`` and
   ``scope``; ``input`` also validates the request (``400``, result in ``request.snap_input``). Every
   action is its own operation, listed only for callers who may run it. ``SNAPADMIN_SCHEMA_PER_CALLER``
-  (default ``False``) narrows the whole schema to the caller.
+  (default ``False``) narrows the whole schema to the caller. The history and report operations
+  always name only the models that answer them.
 
 * **XLSX import.** ``snapadmin_import`` and ``start_import()`` read ``.xlsx`` files (``[xlsx]`` extra),
   with ``--sheet`` for a workbook with several sheets. Error cells and formulas without a stored result

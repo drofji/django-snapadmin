@@ -1607,7 +1607,9 @@ register_inline("shop.Product", ReviewInline)   # or register_inline(Product, Re
       can name it. The hook is not called when no row changed.</li>
     <li>A <code>ValidationError</code> rolls back the whole change form, parent included, and shows the
       message; the entered values are lost. Any other exception propagates. Elasticsearch documents of the
-      parent and of inline rows the ORM had already saved are put back. Writes to another database
+      parent and of inline rows the ORM had already saved are put back, for <code>ES_ONLY</code> rows from
+      the document stored before the save; a document that cannot be put back is logged as
+      <code>es_only_undo_failed</code>. Writes to another database
       or an outside service are not rolled back.</li>
     <li>The admin needs <code>SnapSaveMixin</code> (generated admins have it); otherwise the hook is
       never called, <code>snapadmin.W057</code>.</li>
@@ -2181,6 +2183,9 @@ def apply_discount(self, request):
   narrowed to the caller: an operation they may not use is left out, a generic model operation stays only
   if they may use that verb on at least one model, and its <code>app_label</code>/<code>model_name</code>
   parameters list the reachable ones. Anonymous readers then see only public endpoints.</p>
+  <p>The <a href="#object-history">history</a> and <a href="#reports">report</a> operations are always
+  narrowed: their parameters list the models that answer them for this caller, and an operation no model
+  answers is left out. An anonymous reader sees them without model names.</p>
 
   <p><strong>GraphQL has no mutation counterpart, and none is planned.</strong> The GraphQL schema is
   read-only by design (see <a href="#api-graphql">GraphQL API</a>) — <code>@snap_action</code> is a

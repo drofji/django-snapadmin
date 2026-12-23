@@ -12,6 +12,7 @@ own schema view, or one using ``manage.py spectacular``, points
 Not imported by :mod:`snapadmin.api`: it imports the views, which need the apps.
 """
 
+import weakref
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +21,8 @@ from drf_spectacular.generators import SchemaGenerator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 
+from snapadmin.api.history import ObjectHistoryViewSet
+from snapadmin.api.reports import ReportViewSet
 from snapadmin.api.views import (
     _READ_ONLY_METHODS,
     DynamicModelViewSet,
@@ -44,35 +47,85 @@ class SnapSchemaGenerator(SchemaGenerator):
     reader sees none); without one (``manage.py spectacular``), all are. With
     ``public=False`` a generic model operation stays only when the caller may use
     it on at least one model, and ``app_label``/``model_name`` list those.
+
+    The history and report operations are narrowed like that in every schema, to
+    the models that answer them; an anonymous reader is not told their names.
     """
 
     _request: Any = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._attached: list = []
+
+    def _attach_schema(self, view, schema) -> None:
+        """Set ``view.schema``. DRF stores it globally, so the view gets a weak
+        reference and this generator keeps the schema alive. Newer drf-spectacular
+        versions have a private method for this; the oldest supported one has not."""
+        view.schema = weakref.proxy(schema)
+        self._attached.append(schema)
 
     def parse(self, input_request, public):
         self._request = input_request
         return super().parse(input_request, public)
 
     def has_view_permissions(self, path, method, view):
+        if isinstance(view, (ObjectHistoryViewSet, ReportViewSet)):
+            return self._caller() is not None  # filtered for the caller already
         if not isinstance(view, DynamicModelViewSet):
             return super().has_view_permissions(path, method, view)
         if getattr(view, "_snap_concrete", False):
             return True  # filtered for the caller when it was added
         models = self._reachable_models(method, view.action)
         if models:
-            self._narrow_parameters(
-                view,
-                {
-                    "app_label": sorted({model._meta.app_label for model in models}),
-                    "model_name": sorted({model._meta.object_name for model in models}),
-                },
-            )
+            self._narrow_to_models(view, models)
         return bool(models)
+
+    def _caller(self) -> Any:
+        """The request, when somebody is logged in on it."""
+        request = self._request
+        return request if request is not None and request.user.is_authenticated else None
+
+    def _answers_for_a_model(self, view) -> bool:
+        """Drop a history or report operation no model answers (for this caller),
+        and list the models that do; other views are left alone."""
+        if not isinstance(view, (ObjectHistoryViewSet, ReportViewSet)):
+            return True
+        caller = self._caller()
+        models = [
+            model
+            for model in _registered_models()
+            if view._snap_serves(model, view.action, caller)
+            and (caller is None or self._permitted(view, model, caller))
+        ]
+        if models and (caller is not None or self._request is None):
+            self._narrow_to_models(view, models)
+        return bool(models)
+
+    def _permitted(self, view, model, request) -> bool:
+        target = SimpleNamespace(
+            action=view.action,
+            kwargs={"app_label": model._meta.app_label, "model_name": model._meta.object_name},
+        )
+        return all(
+            permission().has_permission(request, target) for permission in view.permission_classes
+        )
+
+    def _narrow_to_models(self, view, models) -> None:
+        self._narrow_parameters(
+            view,
+            {
+                "app_label": sorted({model._meta.app_label for model in models}),
+                "model_name": sorted({model._meta.object_name for model in models}),
+            },
+        )
 
     def _get_paths_and_endpoints(self):
         endpoints = super()._get_paths_and_endpoints()
         callbacks = {
             (path_regex, method): callback for _path, path_regex, method, callback in self.endpoints
         }
+        endpoints = [entry for entry in endpoints if self._answers_for_a_model(entry[3])]
         concrete = []
         for path, path_regex, method, view in endpoints:
             if isinstance(view, DynamicModelViewSet) and view.action == "dispatch_action":
@@ -105,7 +158,7 @@ class SnapSchemaGenerator(SchemaGenerator):
                 view = self.create_view(callback, method)
                 view._snap_concrete = True
                 view.get_queryset = lambda model=model: SimpleNamespace(model=model)
-                self._set_schema_to_view(view, self._action_schema(model, spec, verb))
+                self._attach_schema(view, self._action_schema(model, spec, verb))
                 yield concrete_path, path_regex, method, view
 
     def _action_schema(self, model, spec, verb):
@@ -183,4 +236,4 @@ class SnapSchemaGenerator(SchemaGenerator):
                         }
                 return operation
 
-        self._set_schema_to_view(view, Narrowed())
+        self._attach_schema(view, Narrowed())

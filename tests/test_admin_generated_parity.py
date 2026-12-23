@@ -63,7 +63,13 @@ def _describe(model, model_admin, request):
     cls = type(model_admin)
     described = {name: _plain(cls.__dict__[name]) for name in _ATTRIBUTES if name in cls.__dict__}
     described["class"] = [cls.__name__, cls.__module__]
-    described["mro"] = [klass.__name__ for klass in cls.__mro__]
+    # Unfold's own mixins are left out: their names differ between its releases, and
+    # Python 3.10/3.11 get an older release than 3.12+.
+    described["mro"] = [
+        klass.__name__
+        for klass in cls.__mro__
+        if not (klass.__module__.startswith("unfold.") and klass.__name__.endswith("Mixin"))
+    ]
     described["namespace"] = sorted(n for n in cls.__dict__ if not n.startswith("__"))
     described["base_namespace"] = sorted(
         {

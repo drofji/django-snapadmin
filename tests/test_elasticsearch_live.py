@@ -36,6 +36,7 @@ from decimal import Decimal
 
 import pytest
 from django.test import override_settings
+from django.utils import timezone
 
 pytestmark = pytest.mark.real_es
 
@@ -71,7 +72,8 @@ def _refresh(client, model):
 class TestTheClientReachesTheCluster:
     def test_the_configured_url_produces_a_client_that_answers(self, live_es):
         assert live_es.ping() is True
-        assert live_es.info()["version"]["number"].startswith("8.")
+        major = {"elasticsearch": "8.", "opensearch": "2."}[BACKEND]
+        assert live_es.info()["version"]["number"].startswith(major)
 
 
 class TestIndexAndMappingAreAccepted:
@@ -89,7 +91,7 @@ class TestIndexAndMappingAreAccepted:
         assert properties["name"]["type"] == "text"
         assert properties["price"]["type"] == "float"
         assert properties["available"]["type"] == "boolean"
-        assert properties["id"]["type"] == "integer"
+        assert properties["id"]["type"] == "long"
 
     def test_the_declared_index_settings_are_applied(self, live_es):
         from demo.apps.shop.models import Product
@@ -123,8 +125,6 @@ class TestDocumentsRoundTripThroughTheCluster:
         assert stored["available"] is True
 
     def test_deleting_a_row_removes_its_document(self, live_es):
-        from elasticsearch import NotFoundError
-
         from demo.apps.shop.models import Product
 
         product = self._indexed_product(live_es)
@@ -134,8 +134,7 @@ class TestDocumentsRoundTripThroughTheCluster:
             product.delete()
         _refresh(live_es, Product)
 
-        with pytest.raises(NotFoundError):
-            live_es.get(index=index, id=pk)
+        assert not live_es.exists(index=index, id=pk)
 
 
 @pytest.mark.django_db
@@ -259,7 +258,7 @@ class TestBulkWritesAndFreeQueries:
             {"prefix": {"query": {"value": "AL", "case_insensitive": True}}},
             {"ids": {"values": [1]}},
             {"match": {"query": {"query": "alpha", "operator": "and", "fuzziness": "AUTO"}}},
-            {"bool": {"must": [{"exists": {"field": "results_count"}}]}},
+            {"bool": {"must": [{"exists": {"field": "timestamp"}}]}},
             {"bool": {"must_not": [{"term": {"results_count": 2}}]}},
             {"bool": {"should": [{"term": {"results_count": 1}}], "minimum_should_match": 1}},
             {"bool": {"filter": [{"match_all": {}}], "must_not": [{"term": {"id": 2}}]}},
@@ -270,7 +269,7 @@ class TestBulkWritesAndFreeQueries:
 
         SearchLog._ensure_es_index_and_mapping()
         SearchLog.bulk_upsert(
-            [SearchLog(pk=1, query="alpha", results_count=1),
+            [SearchLog(pk=1, query="alpha", results_count=1, timestamp=timezone.now()),
              SearchLog(pk=2, query="beta", results_count=2)],
             refresh=True,
         )

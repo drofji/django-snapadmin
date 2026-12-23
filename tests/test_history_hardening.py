@@ -6,6 +6,7 @@ row rules and method policies.
 
 from contextlib import contextmanager
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -27,12 +28,15 @@ from demo.apps.shop.models import (
     Order,
     OrderItem,
     Product,
+    SearchLog,
     Showcase,
     Tag,
 )
 from snapadmin import Report, checks, history, registry, reports
 from snapadmin.admin_history import SnapHistoryAdminMixin
+from snapadmin.es import SnapEsUnavailable
 from snapadmin.history import restore_version
+from snapadmin.models import SnapSaveMixin, _remember_es_only, _SaveRowsRejected
 from snapadmin.tenancy import use_all_tenants, use_tenant
 from tests.history_support import buyer, make_order, tracked, versions  # noqa: F401
 
@@ -360,6 +364,89 @@ class TestRejectedSaveRowsAndElasticsearch:
             _resync_es([(Product, 1, True), (Product, 2, False), (Category, 3, True)])
         index.assert_not_called()
         delete.assert_called_once_with([2])
+
+
+class TestRejectedSaveRowsAndEsOnly:
+    """An ``ES_ONLY`` row has no database copy: its stored document is the undo."""
+
+    @pytest.fixture
+    def store(self, monkeypatch):
+        """An index of one document, and an admin whose inline refuses its rows
+        after the change form has saved the row."""
+        documents = {5: "before"}
+
+        def index(row):
+            documents[row.pk] = row.query
+
+        def mget(cls, pks):
+            return {pk: cls(pk=pk, query=documents[pk]) for pk in pks if pk in documents}
+
+        monkeypatch.setattr(SearchLog, "_es_mirrors", classmethod(lambda cls: True))
+        monkeypatch.setattr(SearchLog, "index_in_es", index)
+        monkeypatch.setattr(SearchLog, "es_mget", classmethod(mget))
+        return documents
+
+    def submit(self, admin_user, *, pk=5):
+        class RefusingAdmin(SnapSaveMixin, admin.ModelAdmin):
+            def _changeform_view_guarded(self, request, *args, **kwargs):
+                request._snap_may_undo = True
+                row = SearchLog(pk=pk, query="after")
+                form = SimpleNamespace(changed_data=[], cleaned_data={}, initial={})
+                self.save_model(request, row, form, True)
+                assert SearchLog.es_mget([pk])[pk].query == "after"
+                raise _SaveRowsRejected(ValidationError("no"), (SearchLog, pk, True))
+
+        request = RequestFactory().post("/x/")
+        request.user = admin_user
+        with patch.object(RefusingAdmin, "message_user") as message:
+            response = RefusingAdmin(SearchLog, admin.site).changeform_view(request)
+        assert response.status_code == 302
+        message.assert_called_once()
+
+    def test_the_stored_document_is_put_back(self, store, admin_user):
+        self.submit(admin_user)
+        assert store == {5: "before"}
+
+    def test_a_document_missing_before_is_left_alone(self, store, admin_user):
+        self.submit(admin_user, pk=6)
+        assert store == {5: "before", 6: "after"}
+
+    def test_a_failed_undo_is_logged_and_the_page_still_answers(self, store, admin_user):
+        def refuse(row):
+            if row.query == "before":
+                raise SnapEsUnavailable("down")
+            store[row.pk] = row.query
+
+        with (
+            patch.object(SearchLog, "index_in_es", refuse),
+            patch("snapadmin.models.logger") as logger,
+        ):
+            self.submit(admin_user)
+        assert logger.error.call_args.args == ("es_only_undo_failed",)
+
+    def test_nothing_is_read_without_a_save_rows_hook(self, store, admin_user):
+        request = RequestFactory().post("/x/")
+        with patch.object(SearchLog, "es_mget") as mget:
+            _remember_es_only(request, SearchLog(pk=5))
+            request._snap_may_undo = True
+            _remember_es_only(request, Category(pk=5))
+        mget.assert_not_called()
+
+    @pytest.mark.parametrize("hooked", [True, False])
+    def test_the_change_form_looks_for_the_hook(self, monkeypatch, admin_client, order, hooked):
+        seen = []
+        if hooked:
+            inline = admin.site._registry[Order].inlines[0]
+            monkeypatch.setattr(inline, "save_rows", lambda *args: None, raising=False)
+        original = SnapSaveMixin._report_es_failure
+
+        def spy(self, request, *args, **kwargs):
+            seen.append(request._snap_may_undo)
+            return original(self, request, *args, **kwargs)
+
+        monkeypatch.setattr(SnapSaveMixin, "_report_es_failure", spy)
+        admin_client.get(reverse("admin:demo_order_change", args=[order.pk]))
+        assert seen == [hooked]
 
 
 class TestReportsAndJson:

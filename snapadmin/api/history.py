@@ -35,6 +35,15 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 
 
+def _restore_verbs(model: Any) -> set[str]:
+    """The writing methods ``model`` accepts through the API."""
+    allowed = get_model_meta(model, "api_http_method_names", None)
+    if allowed is None:
+        read_only = get_model_meta(model, "api_read_only", False)
+        allowed = [] if read_only else ["post", "put", "patch"]
+    return {name.lower() for name in allowed} & {"post", "put", "patch"}
+
+
 class HistoryPermission(TokenModelPermission):
     """Reading needs ``view`` on the model, restoring needs ``change``."""
 
@@ -46,6 +55,13 @@ class ObjectHistoryViewSet(SnapAPIAuthMixin, viewsets.ViewSet):
 
     permission_classes = [permissions.IsAuthenticated, HistoryPermission]
     throttle_classes = [SnapAnonRateThrottle, SnapUserRateThrottle]
+
+    @staticmethod
+    def _snap_serves(model: Any, action: str, request: Any) -> bool:
+        """Whether ``action`` can answer for ``model`` at all (the OpenAPI schema asks)."""
+        if history.tracked_model(model) is None:
+            return False
+        return bool(_restore_verbs(model)) if action == "restore" else not _refuses_get(model)
 
     def _target(self) -> tuple[Any, str]:
         """``(model, key as stored)``; 404 unless the model is tracked and the
@@ -121,12 +137,7 @@ class ObjectHistoryViewSet(SnapAPIAuthMixin, viewsets.ViewSet):
         if version is None:
             raise exceptions.NotFound()
         exists = model._base_manager.filter(pk=key).exists()
-        allowed = get_model_meta(model, "api_http_method_names", None)
-        if allowed is None:
-            read_only = get_model_meta(model, "api_read_only", False)
-            allowed = [] if read_only else ["post", "put", "patch"]
-        verbs = {name.lower() for name in allowed}
-        if not verbs & ({"put", "patch"} if exists else {"post"}):
+        if not _restore_verbs(model) & ({"put", "patch"} if exists else {"post"}):
             raise exceptions.MethodNotAllowed(request.method)
         if not exists:
             token = request.auth

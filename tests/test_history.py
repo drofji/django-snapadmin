@@ -149,7 +149,7 @@ class TestRecording:
     def test_serialization_of_column_types(self):
         field = models.DateTimeField()
         field.set_attributes_from_name("at")
-        moment = datetime.datetime(2026, 1, 2, 3, 4, tzinfo=datetime.UTC)
+        moment = datetime.datetime(2026, 1, 2, 3, 4, tzinfo=datetime.timezone.utc)
         text = history._serialize(field, moment)
         assert history._deserialize(field, text) == moment
         document = models.JSONField()
