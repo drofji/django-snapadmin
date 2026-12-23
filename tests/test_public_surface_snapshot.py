@@ -194,6 +194,7 @@ SNAPSHOT: dict[str, list[str]] = {
         "check_history_middleware",
         "check_history_subject_path",
         "check_save_rows_is_called",
+        "check_reports",
         "check_es_mirror_models",
         "check_heartbeat_scheduled",
         "check_inlines_use_field_guards",
@@ -411,6 +412,18 @@ SNAPSHOT: dict[str, list[str]] = {
     ],
     "snapadmin.admin_history": [
         "SnapHistoryAdminMixin",
+    ],
+    "snapadmin.reports": [
+        "Report",
+        "chart_data",
+        "configuration_problems",
+        "report_allowed",
+        "report_title",
+        "reports_for",
+        "run_report",
+    ],
+    "snapadmin.admin_reports": [
+        "SnapReportsAdminMixin",
     ],
     "snapadmin.jobs": [
         "SnapExportJob",

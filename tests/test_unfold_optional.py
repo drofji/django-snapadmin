@@ -27,6 +27,8 @@ from django.conf import settings
 from django.contrib.admin import AdminSite
 from unittest.mock import patch
 
+from tests.theme import UNFOLD_ACTIVE
+
 ADMIN_SOURCE = pathlib.Path(sys.modules["snapadmin.admin"].__file__)
 
 
@@ -73,9 +75,9 @@ class TestAdminImportFallback:
         assert module.RelatedDropdownFilter is django_admin.RelatedFieldListFilter
         assert module.ChoicesDropdownFilter is django_admin.ChoicesFieldListFilter
 
-        # The canonical module is unaffected — the test env keeps Unfold active.
+        # The canonical module is unaffected: it keeps the process's own theme.
         import snapadmin.admin as canonical
-        assert canonical.UNFOLD_INSTALLED is True
+        assert canonical.UNFOLD_INSTALLED is UNFOLD_ACTIVE
 
     def test_stub_display_decorator(self):
         module = _load_admin_without_unfold()

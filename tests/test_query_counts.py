@@ -50,6 +50,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from tests.conftest import DEFAULT_TEST_TENANT
+from tests.theme import UNFOLD_ACTIVE
 
 #: Row counts the two measurements are taken at. ``LARGE`` stays under every
 #: page size in play (admin 100, REST 20 by default), so both sizes render
@@ -104,6 +105,13 @@ def _estimate_probe() -> int:
     from snapadmin.pagination import estimated_count_enabled
 
     return 1 if connection.vendor == "postgresql" and estimated_count_enabled() else 0
+
+
+def _value_filter_queries() -> int:
+    """The query Django's stock admin runs for a decimal column in
+    ``list_filter``: it lists every distinct value (``AllValuesFieldListFilter``),
+    while Unfold renders a numeric range, which needs none."""
+    return 0 if UNFOLD_ACTIVE else 1
 
 
 def _staff_user(django_user_model, *codenames: str):
@@ -214,7 +222,7 @@ class TestAdminChangelistQueryCounts:
 
         assert b"category-large-0" in measured.body  # the FK column rendered
         assert measured.small == measured.large
-        assert measured.large == 6 + _estimate_probe()
+        assert measured.large == 6 + _value_filter_queries() + _estimate_probe()
 
     def test_order_changelist_with_customer_fk_is_constant(self, admin_user, client):
         client.force_login(admin_user)
@@ -227,7 +235,7 @@ class TestAdminChangelistQueryCounts:
         # No planner-estimate probe here on any backend: Order is tenant-scoped,
         # so its changelist queryset carries a WHERE clause and the estimate
         # (whole-table) would be wrong.
-        assert measured.large == 5
+        assert measured.large == 5 + _value_filter_queries()
 
     def test_orderitem_changelist_with_two_fks_is_constant(self, admin_user, client):
         client.force_login(admin_user)

@@ -5,6 +5,7 @@ tests/test_history_admin.py — the generated admin's versions page.
 import pytest
 from django.contrib.admin import site
 from django.contrib.auth.models import Permission, User
+from django.http import Http404
 from django.urls import reverse
 
 from demo.apps.shop.models import Customer, Order, Tag
@@ -138,23 +139,25 @@ def test_paging(client, admin_user, monkeypatch, buyer):
     assert "?p=1" in client.get(url(buyer.pk) + "?p=2").content.decode()
 
 
-def test_a_projects_own_row_rule_keeps_deleted_rows_from_staff(
-    client, admin_user, monkeypatch, buyer
-):
+def test_a_projects_own_row_rule_keeps_deleted_rows_from_staff(rf, admin_user, buyer):
     """The rule cannot be asked about a row that is gone, so only superusers see it."""
     pk = buyer.pk
-    registered = site._registry[Customer]
-    generated = type(registered)
+    generated = type(site._registry[Customer])
 
     class Narrowed(generated):
         def get_queryset(self, request):
             return super().get_queryset(request)
 
-    monkeypatch.setattr(registered, "__class__", Narrowed)
+    model_admin = Narrowed(Customer, site)
+
+    def status(user):
+        request = rf.get(url(pk))
+        request.user = user
+        return model_admin.versions_view(request, str(pk)).status_code
+
     clerk = staff("view_customer")
-    client.force_login(clerk)
-    assert client.get(url(pk)).status_code == 200
+    assert status(clerk) == 200
     buyer.delete()
-    assert client.get(url(pk)).status_code == 404
-    client.force_login(admin_user)
-    assert client.get(url(pk)).status_code == 200
+    with pytest.raises(Http404):
+        status(clerk)
+    assert status(admin_user) == 200

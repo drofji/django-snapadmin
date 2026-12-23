@@ -20,6 +20,7 @@ from extra_settings.models import Setting
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 
 from snapadmin.extra_settings_admin import apply_unfold_styling
+from tests.theme import unfold_only
 
 
 def _registered_setting_models():
@@ -27,6 +28,7 @@ def _registered_setting_models():
     return [model for model in admin.site._registry if issubclass(model, Setting)]
 
 
+@unfold_only
 def test_ready_applied_unfold_styling():
     """App loading (SnapAdminConfig.ready) has already Unfold-styled Setting."""
     models = _registered_setting_models()
@@ -59,6 +61,7 @@ def plain_setting_admin():
         admin.site.register(model, original_class)
 
 
+@unfold_only
 def test_apply_restyles_a_plain_admin(plain_setting_admin):
     model = plain_setting_admin
     # Precondition: the admin is currently plain (not Unfold-derived).

@@ -41,6 +41,8 @@ MAPPED_MODULES = [
     "snapadmin.jobs",
     "snapadmin.history",
     "snapadmin.admin_history",
+    "snapadmin.reports",
+    "snapadmin.admin_reports",
     "snapadmin.admin_gen",
     "snapadmin.fields",
     "snapadmin.validators",

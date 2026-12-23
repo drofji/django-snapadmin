@@ -303,6 +303,12 @@ already scheduled.
 Every claim in this section is checkable rather than aspirational — run
 `python manage.py snapadmin_info --section features` and read the ✓/✗ list.
 
+## Reports
+
+`Order` and `Product` declare `snap_reports`: open **Reports** above either changelist (orders per month and
+per customer origin, stock value per category), or call `GET /api/reports/demo/Order/`. Order reports count
+the current tenant's orders only. Run `seed_demo` first for data.
+
 ## Object history
 
 `Customer` and `Order` set `track_history = True`, and `SnapHistoryMiddleware` names the actor.

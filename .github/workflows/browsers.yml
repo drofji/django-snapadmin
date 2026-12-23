@@ -1,0 +1,72 @@
+name: Browsers (Firefox, WebKit)
+
+# The browser suite of test.yml's `browser-e2e` job on the two other engines, under both admin
+# themes. Not part of test.yml, so it does not gate a release: publish.yml calls test.yml only.
+# A failure still shows red — nothing here is ignored.
+#
+# Locally: python scripts/gates.py browsers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browsers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-e2e:
+    name: ${{ matrix.browser }} · py3.12 · Django 5.2
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        # The same exact Playwright pin as test.yml: each release pins the builds it drives.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r demo/requirements.txt
+          pip install "Django~=5.2.0" "playwright==1.63.0"
+
+      - name: Install the browser
+        run: python -m playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Browser E2E · Unfold admin
+        env:
+          SNAPADMIN_E2E_BROWSER: ${{ matrix.browser }}
+        run: python -m pytest -m e2e
+
+      - name: Browser E2E · stock Django admin
+        if: ${{ !cancelled() }}
+        env:
+          SNAPADMIN_E2E_BROWSER: ${{ matrix.browser }}
+          SNAPADMIN_TEST_ADMIN_THEME: stock
+        run: python -m pytest -m e2e
+
+      - name: Keep the traces of failed scenarios
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-e2e-traces-${{ matrix.browser }}
+          path: test-results/e2e/
+          retention-days: 7
+          if-no-files-found: ignore

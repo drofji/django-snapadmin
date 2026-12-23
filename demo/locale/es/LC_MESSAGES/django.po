@@ -524,6 +524,15 @@ msgstr "Configuración avanzada"
 msgid "Ping the external dead man's switch"
 msgstr "Enviar un ping al interruptor de hombre muerto externo"
 
+msgid "Stock value per category"
+msgstr "Valor de las existencias por categoría"
+
+msgid "Orders per month"
+msgstr "Pedidos por mes"
+
+msgid "Orders per customer origin"
+msgstr "Pedidos por origen del cliente"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

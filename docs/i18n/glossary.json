@@ -1,0 +1,41 @@
+{
+  "status": "machine-assisted, not reviewed",
+  "note": "Chosen term per locale, as a stem so that inflected forms match. 'pattern' selects the English msgids; 'except' lists msgids where the term legitimately does not appear. de_CH follows de and fr_CH follows fr. tests/test_translation_consistency.py enforces it.",
+  "terms": {
+    "audit log": {
+      "pattern": "\\baudit logs?\\b",
+      "except": [],
+      "ru": "журнал", "de": "Audit-Protokoll", "fr": "audit", "es": "auditoría", "it": "audit", "pl": "audytu", "nl": "auditlogboek"
+    },
+    "tenant": {
+      "pattern": "\\btenants?\\b",
+      "except": [],
+      "ru": "арендатор", "de": "Mandant", "fr": "locataire", "es": "inquilino", "it": "tenant", "pl": "najemc", "nl": "tenant"
+    },
+    "token": {
+      "pattern": "\\btokens?\\b",
+      "except": [],
+      "ru": "токен", "de": "Token", "fr": "jeton", "es": "token", "it": "token", "pl": "token", "nl": "token"
+    },
+    "export job": {
+      "pattern": "\\bexport jobs?\\b",
+      "except": [],
+      "ru": "экспорта", "de": "Export", "fr": "exportation", "es": "exportación", "it": "esportazione", "pl": "eksport", "nl": "export"
+    },
+    "import job": {
+      "pattern": "\\bimport jobs?\\b",
+      "except": [],
+      "ru": "импорта", "de": "Import", "fr": "importation", "es": "importación", "it": "importazione", "pl": "import", "nl": "import"
+    },
+    "reindex": {
+      "pattern": "\\breindex",
+      "except": [],
+      "ru": "переиндекс", "de": "Reindex", "fr": "réindex", "es": "reindex", "it": "reindicizz", "pl": "reindeks", "nl": "herindexer"
+    },
+    "dashboard": {
+      "pattern": "\\bdashboard\\b",
+      "except": [],
+      "ru": "панель", "de": "Dashboard", "fr": "tableau de bord", "es": "panel", "it": "dashboard", "pl": "pulpit", "nl": "dashboard"
+    }
+  }
+}

@@ -810,6 +810,146 @@ msgstr "L'unico tenant in cui funziona questo token. Vuoto: il tenant viene dete
 msgid "This tenant is not available to the token's owner."
 msgstr "Questo tenant non è disponibile per il proprietario del token."
 
+msgid "The version was restored."
+msgstr "La versione è stata ripristinata."
+
+#, python-format
+msgid "Fields not restored: %(fields)s"
+msgstr "Campi non ripristinati: %(fields)s"
+
+#, python-format
+msgid "Versions of %(name)s"
+msgstr "Versioni di %(name)s"
+
+#, python-format
+msgid "Reports: %(name)s"
+msgstr "Report: %(name)s"
+
+#, python-format
+msgid "Export: %(label)s"
+msgstr "Esportazione: %(label)s"
+
+msgid "Download"
+msgstr "Scarica"
+
+msgid "File"
+msgstr "File"
+
+msgid "You may not start this export."
+msgstr "Non hai il permesso di avviare questa esportazione."
+
+#, python-format
+msgid "Select at most %(limit)d rows for one export."
+msgstr "Seleziona al massimo %(limit)d righe per un'esportazione."
+
+msgid "Background export requires Celery, which is not installed."
+msgstr "L'esportazione in background richiede Celery, che non è installato."
+
+msgid "No single tenant is bound to this request, so nothing was exported."
+msgstr "A questa richiesta non è associato un unico tenant, quindi non è stato esportato nulla."
+
+msgid "The export was started. See Export jobs for the file."
+msgstr "L'esportazione è stata avviata. Il file si trova nelle attività di esportazione."
+
+msgid "Snapshot"
+msgstr "Istantanea"
+
+msgid "Changed Fields"
+msgstr "Campi modificati"
+
+msgid "Subject Reference"
+msgstr "Riferimento dell'interessato"
+
+msgid "Object Version"
+msgstr "Versione oggetto"
+
+msgid "Object Versions"
+msgstr "Versioni oggetto"
+
+msgid "Object versions are immutable and cannot be modified."
+msgstr "Le versioni degli oggetti sono immutabili e non possono essere modificate."
+
+msgid "Object versions are immutable and cannot be deleted."
+msgstr "Le versioni degli oggetti sono immutabili e non possono essere eliminate."
+
+msgid "History is not tracked for this model."
+msgstr "Per questo modello non viene tenuta la cronologia."
+
+msgid "The stored state conflicts with the current data and cannot be restored."
+msgstr "Lo stato memorizzato è in conflitto con i dati attuali e non può essere ripristinato."
+
+#, python-format
+msgid "Cannot re-create the object: the required field “%(field)s” is not stored."
+msgstr "Impossibile ricreare l'oggetto: il campo obbligatorio «%(field)s» non è memorizzato."
+
+#, python-format
+msgid "Cannot re-create the object: you may not set the field “%(field)s”."
+msgstr "Impossibile ricreare l'oggetto: non hai il permesso di impostare il campo «%(field)s»."
+
+msgid "Restored"
+msgstr "Ripristinato"
+
+msgid "Decimal Comma"
+msgstr "Virgola decimale"
+
+msgid "XLSX Sheet"
+msgstr "Foglio XLSX"
+
+msgid "Find Existing"
+msgstr "Trova esistenti"
+
+msgid "Name of the duplicate hook this job was started with. A record only: it is never imported from the database."
+msgstr "Nome dell'hook per i duplicati con cui è stata avviata questa attività. Solo a scopo informativo: non viene mai importato dal database."
+
+msgid "Progress Samples"
+msgstr "Campioni di avanzamento"
+
+#, python-format
+msgid "You cannot add this object: you may not fill in the required field(s) %(fields)s."
+msgstr "Non puoi aggiungere questo oggetto: non hai il permesso di compilare i campi obbligatori %(fields)s."
+
+msgid "Count"
+msgstr "Conteggio"
+
+msgid "Reports"
+msgstr "Report"
+
+msgid "Change language"
+msgstr "Cambia lingua"
+
+msgid "Versions"
+msgstr "Versioni"
+
+msgid "Restore this version"
+msgstr "Ripristina questa versione"
+
+msgid "No versions have been stored for this object."
+msgstr "Per questo oggetto non è stata memorizzata alcuna versione."
+
+msgid "Newer"
+msgstr "Più recenti"
+
+msgid "Older"
+msgstr "Meno recenti"
+
+msgid "No data."
+msgstr "Nessun dato."
+
+msgid "Only the first rows are shown."
+msgstr "Vengono mostrate solo le prime righe."
+
+msgid "Progress"
+msgstr "Avanzamento"
+
+msgid "Please correct the errors below."
+msgstr "Correggi gli errori riportati di seguito."
+
+msgid "Back"
+msgstr "Indietro"
+
+msgid "Finish"
+msgstr "Fine"
+
 #~ msgid "English"
 #~ msgstr "Inglese"
 

@@ -638,10 +638,10 @@ class TestChecksDocumentedAsAbsentReallyAreAbsent:
         assert "SNAPADMIN_TEST_ADMIN_THEME: stock" in job, "no stock-admin run"
         assert re.search(r'"playwright==\d+\.\d+\.\d+"', job), "Playwright is not pinned exactly"
         assert "playwright install --with-deps chromium" in job
-        # The gap list says Firefox and WebKit do not run in CI yet.
+        # The job a release waits for is Chromium's; the other engines are browsers.yml's.
+        job = job.split("\n  lowest-deps:", 1)[0]
         assert "firefox" not in job and "webkit" not in job, (
-            "CI now runs another browser engine, but README.md and docs/index.html still list "
-            "Firefox and WebKit under 'What is not in place yet'"
+            "the blocking browser job runs another engine, but every page says it is Chromium"
         )
         for retrying in ("continue-on-error", "--reruns", "rerunfailures", "flaky"):
             assert retrying not in job, f"the docs say a flaky browser test is diagnosed, never retried ({retrying})"
@@ -657,6 +657,16 @@ class TestChecksDocumentedAsAbsentReallyAreAbsent:
             assert named, f"{document} names no browser test file"
             missing = [name for name in named if not (REPO_ROOT / name).is_file()]
             assert not missing, f"{document} names browser test file(s) that do not exist: {missing}"
+
+    def test_firefox_and_webkit_run_as_the_docs_describe(self):
+        """Both engines run in their own workflow, which fails visibly and
+        blocks no release."""
+        workflow = _read(WORKFLOWS / "browsers.yml")
+        assert "browser: [firefox, webkit]" in workflow
+        assert "continue-on-error" not in workflow and "schedule:" in workflow
+        assert "browsers.yml" not in _read(WORKFLOWS / "publish.yml")
+        for document in ("README.md", "docs/index.html", "llms.txt", "CONTRIBUTING.md"):
+            assert "browsers.yml" in _read(REPO_ROOT / document), document
 
     def test_the_ci_job_count_the_docs_quote_is_the_workflow_s(self):
         """The docs site quotes how many jobs a push starts, and llms.txt says it in

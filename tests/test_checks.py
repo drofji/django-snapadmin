@@ -299,10 +299,10 @@ class TestApiReadOnlyNudge:
 
 class TestUnfoldTheme:
     def test_no_info_when_unfold_active(self, monkeypatch):
-        # The test settings install Unfold, so the check stays quiet — the themed
-        # UI is active and there is nothing to surface.
-        import snapadmin.admin as admin_module
-        monkeypatch.setattr(admin_module, "UNFOLD_INSTALLED", True)
+        # With Unfold in use the themed UI is active: nothing to surface.
+        from snapadmin import unfold_compat
+
+        monkeypatch.setattr(unfold_compat, "_decision", (True, None))
         assert checks.check_unfold_theme(None) == []
 
     def test_info_emitted_when_unfold_absent(self, monkeypatch):

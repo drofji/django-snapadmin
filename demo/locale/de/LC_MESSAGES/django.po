@@ -446,7 +446,7 @@ msgid "User API"
 msgstr "Benutzer-API"
 
 msgid "Audit log"
-msgstr "Auditprotokoll"
+msgstr "Audit-Protokoll"
 
 msgid "Sync all Product records from DB to Elasticsearch (DUAL mode demo)"
 msgstr ""
@@ -522,6 +522,15 @@ msgstr "Erweiterte Einstellungen"
 #: core/settings.py
 msgid "Ping the external dead man's switch"
 msgstr "Den externen Totmannschalter anpingen"
+
+msgid "Stock value per category"
+msgstr "Lagerwert pro Kategorie"
+
+msgid "Orders per month"
+msgstr "Bestellungen pro Monat"
+
+msgid "Orders per customer origin"
+msgstr "Bestellungen nach Kundenherkunft"
 
 #, fuzzy
 #~| msgid "System dashboard"

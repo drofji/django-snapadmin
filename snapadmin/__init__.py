@@ -85,6 +85,11 @@ Declaring models
         The resumable background-job models — ``SnapJobBase``, ``SnapExportJob``,
         ``SnapReindexJob``, ``SnapImportJob`` — split out of ``snapadmin.models``
         (#SIMPL1f) the same way, and re-exported from there unchanged.
+    ``snapadmin.reports`` · ``snapadmin.admin_reports``
+        Declared aggregate reports (``snap_reports = [Report(...)]``): counts and
+        sums grouped by a field or a relation path, refused as a whole when they
+        reach a hidden field. REST in ``api.reports``, the admin "Reports" page in
+        ``admin_reports``.
     ``snapadmin.history`` · ``snapadmin.admin_history``
         Object history for models with ``track_history``: ``SnapObjectVersion``
         snapshots, ``SnapHistoryMiddleware`` (names the actor), ``versions_for``,
@@ -613,6 +618,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SnapWizardView": "snapadmin.wizard",
     "WizardStep": "snapadmin.wizard",
     "SnapFileValidator": "snapadmin.validators",
+    # Declared aggregate reports (snapadmin.reports)
+    "Report": "snapadmin.reports",
 }
 
 __all__ = ["__version__", *sorted(_LAZY_EXPORTS)]

@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 from django.contrib import admin
 from django.test import RequestFactory
+from tests.theme import column_value
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -55,13 +56,13 @@ class TestFormattedId:
         # UUID / char / composite PKs must not crash the column.
         fn = self._get_formatted_id_fn()
         result = fn(self._make_obj("ab12-cd34"))
-        assert "ab12-cd34" in result[0]
+        assert "ab12-cd34" in column_value(result)
 
     def test_a_non_integer_pk_is_html_escaped(self):
         """A character primary key is user data; rendering it through mark_safe
         verbatim was a stored-XSS path into every changelist using this column."""
         fn = self._get_formatted_id_fn()
-        rendered = str(fn(self._make_obj('<img src=x onerror=alert(1)>'))[0])
+        rendered = str(column_value(fn(self._make_obj('<img src=x onerror=alert(1)>'))))
 
         assert "<img" not in rendered
         assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
@@ -70,26 +71,25 @@ class TestFormattedId:
         fn = self._get_formatted_id_fn()
         obj = self._make_obj(42)
         result = fn(obj)
-        # Unfold format: [content, subtitle, user]
-        assert "42" in result[0]
+        assert "42" in column_value(result)
 
     def test_renders_faded_zeros_span(self):
         fn = self._get_formatted_id_fn()
         obj = self._make_obj(42)
         result = fn(obj)
-        assert "faded-zeros" in result[0]
-        assert "0000" in result[0]
+        assert "faded-zeros" in column_value(result)
+        assert "0000" in column_value(result)
 
     def test_id_1000000_no_leading_zeros(self):
         fn = self._get_formatted_id_fn()
         obj = self._make_obj(1000000)
         result = fn(obj)
-        assert "1000000" in result[0]
+        assert "1000000" in column_value(result)
 
-    def test_output_is_list(self):
+    def test_output_has_the_shape_the_theme_expects(self):
         fn = self._get_formatted_id_fn()
         result = fn(self._make_obj(1))
-        assert isinstance(result, list)
+        assert str(column_value(result)).endswith("</span>1")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -228,6 +228,18 @@ def _object_history() -> tuple[bool, str]:
     return True, _count(tracked, "model")
 
 
+def _reports() -> tuple[bool, str]:
+    """``snap_reports`` adoption (``snapadmin.reports``)."""
+    from django.apps import apps
+
+    from snapadmin.reports import reports_for
+
+    count = sum(len(reports_for(model)) for model in apps.get_models())
+    if not count:
+        return False, ""
+    return True, _count(count, "report")
+
+
 def _retention_detail(
     model_count: int,
     file_model_count: int,
@@ -529,6 +541,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         ("snap_actions", *_snap_actions(models)),
         ("field_permissions", *_field_permissions(models)),
         ("object_history", *_object_history()),
+        ("reports", *_reports()),
         (
             "gdpr_subject_access",
             subject_models > 0,

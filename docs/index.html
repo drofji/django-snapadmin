@@ -300,6 +300,7 @@
       <li><a href="#gdpr">GDPR / Data Retention</a></li>
       <li><a href="#gdpr-subject-request">GDPR Subject-Access Requests</a></li>
       <li><a href="#object-history">Object History</a></li>
+      <li><a href="#reports">Reports</a></li>
       <li><a href="#field-encryption">Field Encryption</a></li>
       <li><a href="#encryption-keys">Encryption Keys &amp; Rotation</a></li>
       <li><a href="#multi-tenancy">Multi-Tenancy</a></li>
@@ -398,7 +399,7 @@
   <table>
     <tr><th></th><th>Versions</th><th>Status</th></tr>
     <tr><td><strong>Python</strong></td><td>3.10 · 3.11 · 3.12 · 3.13</td><td>Supported and <strong>tested in CI</strong> on every version (declared floor 3.10).</td></tr>
-    <tr><td><strong>Django</strong></td><td>5.2 (LTS) · 6.0</td><td>Supported and <strong>tested in CI</strong> on both (Django 6.0 requires Python ≥ 3.12).</td></tr>
+    <tr><td><strong>Django</strong></td><td>5.2 (LTS) · 6.0</td><td>Supported and <strong>tested in CI</strong> on both (Django 6.0 requires Python ≥ 3.12). Django 6.1 is tested in an advisory job; official support follows when <code>django-celery-beat</code> allows it. <code>[celery]</code> cannot be installed cleanly with 6.1 today.</td></tr>
     <tr><td><strong>Databases</strong></td><td>SQLite · PostgreSQL · MySQL / MariaDB</td><td>Any Django-supported backend — SnapAdmin uses the ORM, adding no driver dependency. For MySQL, note the <a href="#mysql-drivers"><code>mysqlclient</code> (GPL) vs <code>PyMySQL</code> (MIT) driver-licence trade-off</a> before shipping a closed-source product.</td></tr>
   </table>
   <div class="callout callout-info">
@@ -4657,6 +4658,55 @@ MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; a
     <tr><td><code>snapadmin.W059</code></td><td>Warning</td><td>A tracked model's <code>subject_path</code> crosses a to-many relation</td></tr>
   </table>
 
+  <!-- ── Reports ──────────────────────────────────────────────────────────── -->
+  <h2 id="reports">📊 Reports</h2>
+  <p>Declare aggregate reports of a model: rows grouped by a field or a forward relation path, with counts,
+  sums and other metrics. Each one is a table (and a chart) on the admin's <strong>Reports</strong> page,
+  linked from the changelist, and JSON over REST.</p>
+<pre><code>from snapadmin import Report, SnapModel
+
+class Order(SnapModel):
+    snap_reports = [
+        Report("orders-per-month", title="Orders per month", group_by="created_at",
+               period="month", metrics={"count": "count", "total": ("sum", "total")}, chart="line"),
+        Report("orders-per-origin", group_by="customer__origin"),
+    ]
+
+# A plain model: @snap_model(snap_reports=[...], subject_path=None)</code></pre>
+  <table>
+    <tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
+    <tr><td><code>name</code></td><td>required</td><td>Slug, unique per model; part of the URL</td></tr>
+    <tr><td><code>title</code></td><td>the name, readable</td><td>Heading</td></tr>
+    <tr><td><code>group_by</code></td><td><code>None</code></td><td>Field or forward relation path; <code>None</code> is one row of totals</td></tr>
+    <tr><td><code>period</code></td><td><code>None</code></td><td><code>day</code>, <code>week</code>, <code>month</code>, <code>quarter</code>, <code>year</code> (date fields only)</td></tr>
+    <tr><td><code>metrics</code></td><td><code>{"count": "count"}</code></td><td><code>"count"</code> or <code>(function, path)</code> with <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code>, <code>count_distinct</code></td></tr>
+    <tr><td><code>filters</code></td><td><code>{}</code></td><td>Queryset filters, a mapping or a callable returning one; plain values only, no expressions</td></tr>
+    <tr><td><code>order_by</code></td><td><code>""</code> (the group)</td><td><code>"group"</code> or a metric name, <code>-</code> for descending</td></tr>
+    <tr><td><code>limit</code></td><td><code>50</code></td><td>1 to 1000; a cut result is marked <code>truncated</code></td></tr>
+    <tr><td><code>chart</code></td><td><code>"bar"</code></td><td><code>"bar"</code>, <code>"line"</code> or <code>None</code></td></tr>
+    <tr><td><code>permission</code></td><td><code>None</code></td><td>An extra permission the user must hold</td></tr>
+  </table>
+  <h3 id="reports-security">Who sees what</h3>
+  <p>A report is refused <strong>as a whole</strong>, and not listed, when the user lacks
+  <code>view</code> on the model or on any model a path crosses, lacks its <code>permission</code>, or when a
+  path used by <code>group_by</code>, a metric or a filter reaches a field that is masked for them or behind
+  an <code>api_field_permissions</code> read guard. An API token's model scope must cover every model
+  involved. REST also refuses paths through <code>api_exclude_fields</code>; the admin page, like the admin,
+  does not. Encrypted and blind-index fields and to-many relations cannot be used at all. Rows are those of
+  the bound tenant (none when no tenant is bound), for crossed tenant-scoped models too. An admin that
+  narrows its rows with its own <code>get_queryset()</code> narrows its reports page the same way; REST does
+  not use it.</p>
+  <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/reports/&lt;app&gt;/&lt;model&gt;/</span><span class="endpoint-desc">Names and titles the caller may run</span></div>
+  <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/reports/&lt;app&gt;/&lt;model&gt;/&lt;name&gt;/</span><span class="endpoint-desc">One result; a refused report is <code>404</code></span></div>
+  <p>Decimals are strings in the JSON, so they stay exact. In code:
+  <code>reports_for(model)</code>, <code>report_allowed(report, model, user)</code> and
+  <code>run_report(report, model, user)</code> from <code>snapadmin.reports</code>. A plain model without a
+  generated admin has the REST endpoint only.</p>
+  <table>
+    <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
+    <tr><td><code>snapadmin.E044</code></td><td>Error</td><td>A <code>snap_reports</code> entry of the wrong type, a bad or duplicate name, an unknown path, an encrypted or to-many path, <code>period</code> on a non-date field, a bad metric, <code>order_by</code>, <code>limit</code> or <code>chart</code>, or an <code>ES_ONLY</code> model (the report is not served)</td></tr>
+  </table>
+
   <!-- ── Field encryption ─────────────────────────────────────────────────── -->
   <h2 id="field-encryption">🔐 Field Encryption</h2>
   <p>Encrypted model fields keep <strong>ciphertext in the database and hand your code the ordinary
@@ -6452,7 +6502,7 @@ class Invoice(snap_models.SnapModel):
       <tr><td>The everyday run</td><td>5,357 passed, 6 skipped, 12 deselected, <strong>~45 s</strong></td><td><code>pytest</code></td></tr>
       <tr><td>Line coverage of <code>snapadmin/</code></td><td><strong>100%</strong> — 11,702 statements, 0 missing</td><td><code>pytest --cov=snapadmin --cov-branch --cov-fail-under=100</code></td></tr>
       <tr><td>Branch coverage of <code>snapadmin/</code></td><td><strong>100%</strong> — 3,464 branches, 0 partial <em>(gated)</em></td><td><code>pytest --cov=snapadmin --cov-branch --cov-fail-under=100</code></td></tr>
-      <tr><td>CI jobs per push</td><td><strong>10</strong> — a 6-way Python × Django matrix, one real-services job, one static-analysis job, one browser-E2E job and one lowest-dependencies job</td><td><code>.github/workflows/test.yml</code></td></tr>
+      <tr><td>CI jobs per push</td><td><strong>11</strong> — a 6-way Python × Django matrix, one real-services job, one static-analysis job, one browser-E2E job, one lowest-dependencies job and one stock-admin-theme job</td><td><code>.github/workflows/test.yml</code></td></tr>
     </tbody>
   </table>
 
@@ -6857,6 +6907,10 @@ SNAPADMIN_TEST_ES_URL=http://localhost:9200 pytest -m real_es</code></pre>
   <strong>Flaky is a diagnosis:</strong> no rerun plugin, no sleeps, no raised timeouts. Timing is
   Playwright's auto-waiting <code>expect</code>; a failed scenario uploads a trace (DOM, network and
   a screenshot per step) as a job artifact for seven days.</p>
+  <p><strong>Firefox and WebKit:</strong> a separate workflow,
+  <code>.github/workflows/browsers.yml</code>, runs the same scenarios on both engines under both
+  themes on every push to main, on pull requests and weekly. A failure shows red, but the workflow
+  is not part of <code>test.yml</code>, so it does not block a release.</p>
 
   <div class="callout callout-info">
     <strong>Running the browser suite yourself</strong>
@@ -6874,10 +6928,13 @@ SNAPADMIN_TEST_ADMIN_THEME=stock pytest -m e2e   # Django's stock admin</code></
   runs: <code>suite</code> (the full suite with the 100% line + branch gate and the CI hypothesis
   profile), <code>static</code> (Ruff lint, Ruff format, mypy), <code>deps</code>
   (<code>pip check</code>), <code>e2e</code> (the browser suite, once per admin theme) and
-  <code>services</code> (the suite on PostgreSQL, then the live-Elasticsearch tests).
+  <code>services</code> (the suite on PostgreSQL, then the live-Elasticsearch tests), and
+  <code>stock-theme</code> (the suite on Django's stock admin,
+  <code>SNAPADMIN_TEST_ADMIN_THEME=stock</code>).
   <code>security</code> (the security regression suite on its own line), <code>lowest-deps</code>
   and <code>dist</code> (build the sdist and wheel, <code>twine check --strict</code>) run by name
-  or under <code>--release</code>.
+  or under <code>--release</code>. <code>browsers</code> (Firefox and WebKit, both themes) runs
+  by name only, because no release waits for it.
   <strong>What it never does:</strong> report a gate it could not run as passed. Playwright missing,
   no <code>SNAPADMIN_TEST_POSTGRES</code>/<code>SNAPADMIN_TEST_ES_URL</code>, no
   <code>pg_dump</code>/<code>psql</code> (the PostgreSQL run executes a real backup round trip), no
@@ -6967,13 +7024,6 @@ SNAPADMIN_TEST_ADMIN_THEME=stock pytest -m e2e   # Django's stock admin</code></
         <a href="#playbook-testing">playbook</a> says how); what a library can own is the query-count
         pins above, which keep a hot path from growing a query per row.</td>
         <td>Not in this repository. No Locust, no k6</td>
-      </tr>
-      <tr>
-        <td><strong>Firefox and WebKit in CI</strong></td>
-        <td>The browser suite runs on Chromium in CI. Playwright drives Firefox and WebKit from the
-        same tests (<code>SNAPADMIN_E2E_BROWSER=firefox</code>), which works locally, but no job runs
-        them yet.</td>
-        <td>Local only</td>
       </tr>
     </tbody>
   </table>
@@ -7263,7 +7313,8 @@ path("i18n/", include("django.conf.urls.i18n")),</code></pre>
     <code>pl</code>. Those read correctly but may not read naturally; a correction is a small
     pull request: the edited <code>snapadmin/locale/&lt;locale&gt;/LC_MESSAGES/django.po</code> and
     the <code>django.mo</code> that <code>compilemessages</code> rebuilds from it. Native speakers
-    are warmly invited to review a whole catalog.</p>
+    are warmly invited to review a whole catalog:
+    <a href="https://github.com/drofji/django-snapadmin/blob/main/docs/i18n/REVIEWING.md">how to review a translation</a>.</p>
     <p>What a machine can decide is checked on every run, in every one of the twenty catalogs
     (<code>tests/test_translation_lint.py</code> and <code>tests/test_i18n.py</code>, the class of
     defects <code>msgfmt --check</code> reports): no untranslated or <code>fuzzy</code> entry, every
@@ -7558,7 +7609,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W057</code>, <code>snapadmin.E001</code>–<code>E045</code> and
+    <code>snapadmin.W001</code>–<code>W059</code>, <code>snapadmin.E001</code>–<code>E045</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

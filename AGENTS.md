@@ -20,6 +20,7 @@ links to the document that owns each topic instead of repeating it.
 ```bash
 pip install -r demo/requirements.txt
 pytest --no-cov tests/test_checks.py     # one file, while working
+SNAPADMIN_TEST_ADMIN_THEME=stock pytest  # the suite on Django's stock admin
 ruff check snapadmin && ruff format --check snapadmin
 PYTHONPATH=. mypy
 python scripts/gates.py                  # everything CI runs, before a push
@@ -29,7 +30,8 @@ A gate reported as "not run" has not passed. Say so in your summary.
 
 ## Rules
 
-- Everything in the repository is in English. Translations live only in the `.po` catalogs.
+- Everything in the repository is in English. Translations live only in the `.po` catalogs
+  (terms: `docs/i18n/glossary.json`; native review: `docs/i18n/REVIEWING.md`).
 - Write the failing test first. Line and branch coverage of `snapadmin/` stays at 100%. Never
   weaken, skip or mock away a test to get green.
 - A bug fix takes four operations: a regression test, a sweep for the same mistake elsewhere, a

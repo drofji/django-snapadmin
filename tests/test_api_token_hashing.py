@@ -15,6 +15,7 @@ from django.test import RequestFactory
 from rest_framework.test import APIClient
 
 from snapadmin.models import APIToken, hash_token_key
+from tests.theme import column_value
 
 
 # ── Hashing helper ─────────────────────────────────────────────────────────────
@@ -118,7 +119,7 @@ class TestAdminKeyDisplay:
 
     def test_masked_key_uses_prefix(self, api_token):
         result = self._admin().masked_key(api_token)
-        assert api_token.token_prefix in result[0]
+        assert api_token.token_prefix in column_value(result)
 
     def test_save_model_reveals_raw_key_on_create(self, admin_user):
         request = _request_with_messages()

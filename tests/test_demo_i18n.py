@@ -19,6 +19,8 @@ import re
 import pytest
 from django.utils import translation
 
+from tests.theme import unfold_only
+
 DEMO_LOCALES = ["en", "ru", "de", "de_CH", "fr", "fr_CH", "es", "it", "pl", "nl"]
 LOCALE_ROOT = pathlib.Path(__file__).resolve().parent.parent / "demo" / "locale"
 
@@ -119,6 +121,7 @@ class TestDemoPagesRenderFullyLocalised:
         assert "Журналы аудита" in html             # capfirst, not .title()
         assert "Синхронизировать" in html           # a beat-schedule description
 
+    @unfold_only
     def test_admin_dashboard_panel_is_russian(self, admin_client):
         html = admin_client.get("/admin/", HTTP_ACCEPT_LANGUAGE="ru").content.decode()
         for needle in ["Всего заказов", "Активные клиенты", "Выручка", "Использование диска"]:

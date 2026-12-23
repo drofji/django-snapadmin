@@ -525,6 +525,15 @@ msgstr "Ustawienia zaawansowane"
 msgid "Ping the external dead man's switch"
 msgstr "Wyślij ping do zewnętrznego czuwaka"
 
+msgid "Stock value per category"
+msgstr "Wartość zapasów według kategorii"
+
+msgid "Orders per month"
+msgstr "Zamówienia według miesięcy"
+
+msgid "Orders per customer origin"
+msgstr "Zamówienia według pochodzenia klientów"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

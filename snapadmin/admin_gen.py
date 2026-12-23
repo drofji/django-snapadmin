@@ -876,8 +876,10 @@ def _build_admin_class(
 ) -> type:
     """The ``ModelAdmin`` class for ``model``; nothing is written to the model."""
     from snapadmin.admin_history import SnapHistoryAdminMixin
+    from snapadmin.admin_reports import SnapReportsAdminMixin
     from snapadmin.es import EsManager
     from snapadmin.history import tracked_model
+    from snapadmin.reports import reports_for
     from snapadmin.export_admin import SnapExportActionsMixin
     from snapadmin.models import (
         DjangoAdminClassAttributeEnum,
@@ -1045,6 +1047,9 @@ def _build_admin_class(
     history_mixins: tuple[type, ...] = ()
     if tracked_model(model) is not None:
         history_mixins = (SnapHistoryAdminMixin,)
+    # snap_model() records the declaration before it asks for this class.
+    if reports_for(model):
+        history_mixins += (SnapReportsAdminMixin,)
     parent_classes = extra_mixins + (
         generated_base,
         *history_mixins,

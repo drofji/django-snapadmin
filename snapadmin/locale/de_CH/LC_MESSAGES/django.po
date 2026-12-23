@@ -421,7 +421,7 @@ msgid "No field-level diff was recorded for this action."
 msgstr "Für diese Aktion wurde kein Feld-Diff aufgezeichnet."
 
 msgid "Back to the audit log"
-msgstr "Zurück zum Audit-Log"
+msgstr "Zurück zum Audit-Protokoll"
 
 #, python-format
 msgid "Audit entries for %(target)s"
@@ -810,6 +810,146 @@ msgstr "Der einzige Mandant, in dem dieses Token funktioniert. Leer: Der Mandant
 
 msgid "This tenant is not available to the token's owner."
 msgstr "Dieser Mandant steht dem Eigentümer des Tokens nicht zur Verfügung."
+
+msgid "The version was restored."
+msgstr "Die Version wurde wiederhergestellt."
+
+#, python-format
+msgid "Fields not restored: %(fields)s"
+msgstr "Nicht wiederhergestellte Felder: %(fields)s"
+
+#, python-format
+msgid "Versions of %(name)s"
+msgstr "Versionen von %(name)s"
+
+#, python-format
+msgid "Reports: %(name)s"
+msgstr "Berichte: %(name)s"
+
+#, python-format
+msgid "Export: %(label)s"
+msgstr "Export: %(label)s"
+
+msgid "Download"
+msgstr "Herunterladen"
+
+msgid "File"
+msgstr "Datei"
+
+msgid "You may not start this export."
+msgstr "Sie dürfen diesen Export nicht starten."
+
+#, python-format
+msgid "Select at most %(limit)d rows for one export."
+msgstr "Wählen Sie für einen Export höchstens %(limit)d Zeilen aus."
+
+msgid "Background export requires Celery, which is not installed."
+msgstr "Der Hintergrundexport erfordert Celery, das nicht installiert ist."
+
+msgid "No single tenant is bound to this request, so nothing was exported."
+msgstr "An diese Anfrage ist nicht genau ein Mandant gebunden, daher wurde nichts exportiert."
+
+msgid "The export was started. See Export jobs for the file."
+msgstr "Der Export wurde gestartet. Die Datei finden Sie unter den Exportaufträgen."
+
+msgid "Snapshot"
+msgstr "Momentaufnahme"
+
+msgid "Changed Fields"
+msgstr "Geänderte Felder"
+
+msgid "Subject Reference"
+msgstr "Betroffenenreferenz"
+
+msgid "Object Version"
+msgstr "Objektversion"
+
+msgid "Object Versions"
+msgstr "Objektversionen"
+
+msgid "Object versions are immutable and cannot be modified."
+msgstr "Objektversionen sind unveränderlich und können nicht bearbeitet werden."
+
+msgid "Object versions are immutable and cannot be deleted."
+msgstr "Objektversionen sind unveränderlich und können nicht gelöscht werden."
+
+msgid "History is not tracked for this model."
+msgstr "Für dieses Modell wird keine Historie geführt."
+
+msgid "The stored state conflicts with the current data and cannot be restored."
+msgstr "Der gespeicherte Stand steht im Widerspruch zu den aktuellen Daten und kann nicht wiederhergestellt werden."
+
+#, python-format
+msgid "Cannot re-create the object: the required field “%(field)s” is not stored."
+msgstr "Das Objekt kann nicht neu angelegt werden: Das Pflichtfeld „%(field)s“ ist nicht gespeichert."
+
+#, python-format
+msgid "Cannot re-create the object: you may not set the field “%(field)s”."
+msgstr "Das Objekt kann nicht neu angelegt werden: Sie dürfen das Feld „%(field)s“ nicht setzen."
+
+msgid "Restored"
+msgstr "Wiederhergestellt"
+
+msgid "Decimal Comma"
+msgstr "Dezimalkomma"
+
+msgid "XLSX Sheet"
+msgstr "XLSX-Tabellenblatt"
+
+msgid "Find Existing"
+msgstr "Vorhandene suchen"
+
+msgid "Name of the duplicate hook this job was started with. A record only: it is never imported from the database."
+msgstr "Name des Duplikat-Hooks, mit dem dieser Auftrag gestartet wurde. Dient nur der Dokumentation: Er wird nie aus der Datenbank importiert."
+
+msgid "Progress Samples"
+msgstr "Fortschrittsmesspunkte"
+
+#, python-format
+msgid "You cannot add this object: you may not fill in the required field(s) %(fields)s."
+msgstr "Sie können dieses Objekt nicht hinzufügen: Sie dürfen die Pflichtfelder %(fields)s nicht ausfüllen."
+
+msgid "Count"
+msgstr "Anzahl"
+
+msgid "Reports"
+msgstr "Berichte"
+
+msgid "Change language"
+msgstr "Sprache ändern"
+
+msgid "Versions"
+msgstr "Versionen"
+
+msgid "Restore this version"
+msgstr "Diese Version wiederherstellen"
+
+msgid "No versions have been stored for this object."
+msgstr "Für dieses Objekt wurden keine Versionen gespeichert."
+
+msgid "Newer"
+msgstr "Neuere"
+
+msgid "Older"
+msgstr "Ältere"
+
+msgid "No data."
+msgstr "Keine Daten."
+
+msgid "Only the first rows are shown."
+msgstr "Es werden nur die ersten Zeilen angezeigt."
+
+msgid "Progress"
+msgstr "Fortschritt"
+
+msgid "Please correct the errors below."
+msgstr "Bitte korrigieren Sie die unten stehenden Fehler."
+
+msgid "Back"
+msgstr "Zurück"
+
+msgid "Finish"
+msgstr "Abschliessen"
 
 #~ msgid "English"
 #~ msgstr "Englisch"

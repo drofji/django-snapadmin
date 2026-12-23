@@ -31,6 +31,7 @@ from snapadmin.monitoring import (
     record_error,
     send_error_digest,
 )
+from tests.theme import badge
 
 RECIPIENTS = ["ops@example.com"]
 
@@ -486,8 +487,8 @@ class TestErrorEventAdmin:
         warn_4xx = ErrorEvent(exception_class="Http404", status_code=404, message="short")
         empty = ErrorEvent(exception_class="E", status_code=500, message="")
 
-        assert admin_instance.status_badge(error_5xx) == ("500", "danger")
-        assert admin_instance.status_badge(warn_4xx) == ("404", "warning")
+        assert admin_instance.status_badge(error_5xx) == badge("500", "danger")
+        assert admin_instance.status_badge(warn_4xx) == badge("404", "warning")
         assert admin_instance.short_message(error_5xx).endswith("…")
         assert admin_instance.short_message(warn_4xx) == "short"
         assert admin_instance.short_message(empty) == "—"

@@ -138,13 +138,54 @@ def test_the_release_build_checks_what_the_publish_workflow_checks():
 def test_the_default_run_is_every_gate_except_the_slow_and_the_release_only():
     selected = [gate.name for gate in gates.select([], release=False)]
 
-    assert selected == ["suite", "static", "deps", "e2e", "services"]
+    assert selected == ["suite", "stock-theme", "static", "deps", "e2e", "services"]
 
 
-def test_the_release_run_is_every_gate():
+#: Gates a release does not wait for, and why.
+NOT_RELEASE_GATES = {
+    "browsers": "Firefox and WebKit: browsers.yml reports them and blocks no release",
+}
+
+
+def test_the_release_run_is_every_gate_except_the_named_advisory_ones():
     selected = [gate.name for gate in gates.select([], release=True)]
 
-    assert selected == [gate.name for gate in gates.GATES]
+    assert selected == [gate.name for gate in gates.GATES if gate.name not in NOT_RELEASE_GATES]
+    assert set(NOT_RELEASE_GATES) <= set(gates.GATES_BY_NAME)
+
+
+def test_the_browsers_gate_is_what_the_browsers_workflow_runs():
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "browsers.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["browser-e2e"]
+    run_by_ci = [
+        (
+            step["run"].strip(),
+            {
+                key: engine if value == "${{ matrix.browser }}" else value
+                for key, value in step.get("env", {}).items()
+            },
+        )
+        for engine in job["strategy"]["matrix"]["browser"]
+        for step in job["steps"]
+        if "-m pytest" in step.get("run", "")
+    ]
+
+    assert run_by_ci == [
+        (step.command, dict(step.env)) for step in gates.GATES_BY_NAME["browsers"].steps
+    ]
+
+
+def test_every_workflow_installs_the_same_playwright():
+    pins = {
+        path.name: set(re.findall(r'"playwright==([\d.]+)"', path.read_text(encoding="utf-8")))
+        for path in (REPO_ROOT / ".github" / "workflows").glob("*.yml")
+    }
+    used = {name: found for name, found in pins.items() if found}
+
+    assert set(used) == {"test.yml", "browsers.yml"}
+    assert len(set().union(*used.values())) == 1, used
 
 
 def test_an_unknown_gate_is_refused_by_name():

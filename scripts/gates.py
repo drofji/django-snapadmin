@@ -9,7 +9,7 @@ Usage::
     python scripts/gates.py                  # every gate this machine can run
     python scripts/gates.py suite static     # only the named gates
     python scripts/gates.py --list           # what each gate runs, and which CI job runs it
-    python scripts/gates.py --release        # every gate, the built distribution included;
+    python scripts/gates.py --release        # every blocking gate, the built distribution included;
                                              # a gate that cannot run here FAILS the run
     python scripts/gates.py lowest-requirements   # each dependency pinned to its declared minimum
     python scripts/gates.py verify-lowest    # this environment holds exactly those minimums
@@ -134,6 +134,19 @@ GATES: tuple[Gate, ...] = (
         needs_modules=("pytest", "pytest_cov", "hypothesis"),
     ),
     Gate(
+        name="stock-theme",
+        summary="the full pytest suite on Django's stock admin theme",
+        steps=(
+            Step(
+                "python -m pytest --hypothesis-profile=ci",
+                env={"SNAPADMIN_TEST_ADMIN_THEME": "stock"},
+            ),
+        ),
+        ci="test.yml · stock-theme",
+        ci_job="stock-theme",
+        needs_modules=("pytest", "hypothesis"),
+    ),
+    Gate(
         name="static",
         summary="Ruff lint + security rules, Ruff format, mypy",
         steps=(
@@ -176,6 +189,20 @@ GATES: tuple[Gate, ...] = (
         ci="test.yml · browser-e2e",
         ci_job="browser-e2e",
         needs_modules=("playwright",),
+    ),
+    Gate(
+        name="browsers",
+        summary="browser end-to-end on Firefox and WebKit, once per admin theme",
+        steps=tuple(
+            Step("python -m pytest -m e2e", env={"SNAPADMIN_E2E_BROWSER": engine, **theme})
+            for engine in ("firefox", "webkit")
+            for theme in ({}, {"SNAPADMIN_TEST_ADMIN_THEME": "stock"})
+        ),
+        ci="browsers.yml (does not block a release)",
+        needs_modules=("playwright",),
+        # Needs two more engines and their system libraries, and gates no release.
+        default=False,
+        release=False,
     ),
     Gate(
         name="services",
@@ -449,7 +476,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner = subprocess_runner) 
     parser = argparse.ArgumentParser(description="Run every check CI runs.")
     parser.add_argument("gates", nargs="*", help="gate names (default: the default set)")
     parser.add_argument("--release", action="store_true",
-                        help="every gate; a gate that cannot run fails the run")
+                        help="every release gate; one that cannot run fails the run")
     parser.add_argument("--list", action="store_true", help="describe the gates and exit")
     options = parser.parse_args(arguments)
     if options.list:

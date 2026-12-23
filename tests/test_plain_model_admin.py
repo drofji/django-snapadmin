@@ -29,6 +29,7 @@ from snapadmin.models import (
     snap_property,
 )
 from snapadmin.tenancy import tenant_field
+from tests.theme import UNFOLD_ACTIVE, column_value
 
 _counter = count()
 
@@ -238,9 +239,13 @@ class TestDefaults:
         assert model_admin.marker is True
         assert "x.js" in model_admin.Media.js and "snapadmin/js/offline.js" in model_admin.Media.js
         assert "x.css" in model_admin.Media.css["all"]
-        assert model_admin.tabs == [{"title": "t"}]
-        assert (model_admin.compressed_fields, model_admin.warn_unsaved_form) == (True, False)
-        assert model_admin.list_filter_submit is False
+        unfold_options = ("tabs", "compressed_fields", "warn_unsaved_form", "list_filter_submit")
+        if UNFOLD_ACTIVE:
+            assert [getattr(model_admin, name) for name in unfold_options] == [
+                [{"title": "t"}], True, False, False,
+            ]
+        else:  # Django's ModelAdmin has no such options, and none are invented
+            assert [name for name in unfold_options if hasattr(model_admin, name)] == []
         assert (model_admin.list_per_page, model_admin.list_max_show_all) == (7, 8)
         assert model_admin.show_full_result_count is False
 
@@ -277,7 +282,7 @@ class TestDefaults:
         model_admin = site._registry[model]
         column = "SnapFunctionFieldDouble"
         assert model_admin.list_display == ["id", "quantity", column]
-        assert getattr(model_admin, column)(model(quantity=3))[0] == 6
+        assert column_value(getattr(model_admin, column)(model(quantity=3))) == 6
         assert "snap_form_double" in _form_names(model_admin, model(pk=1))
         assert "snap_form_double" not in _form_names(model_admin)
 

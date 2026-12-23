@@ -18,6 +18,7 @@ from django.test import RequestFactory
 from django.utils import translation
 
 from snapadmin.models import SnapModel
+from tests.theme import UNFOLD_ACTIVE
 
 SNAPSHOT = Path(__file__).with_name("admin_gen_snapshot.json")
 
@@ -39,6 +40,23 @@ def _plain(value):
     if value is None or isinstance(value, (bool, int)):
         return value
     return str(value)
+
+
+#: What the snapshot (recorded on Unfold) holds that only that theme decides.
+_THEME_KEYS = (
+    "mro", "media", "namespace", "base_namespace",
+    "compressed_fields", "warn_unsaved_form", "list_filter_submit", "tabs",
+)  # fmt: skip
+
+
+def _without_theme(described):
+    """The part of one admin's description that holds on either theme: filter
+    *fields* stay, the widget classes drawing them are the theme's."""
+    kept = {key: value for key, value in described.items() if key not in _THEME_KEYS}
+    kept["list_filter"] = [
+        entry[0] if isinstance(entry, list) else entry for entry in kept.get("list_filter", [])
+    ]
+    return kept
 
 
 def _describe(model, model_admin, request):
@@ -77,6 +95,11 @@ def test_every_demo_snapmodel_admin_matches_the_snapshot(monkeypatch):
                     described[model._meta.label] = _describe(model, site._registry[model], request)
 
     if os.environ.get("SNAPADMIN_RECORD_ADMIN_SNAPSHOT"):
+        assert UNFOLD_ACTIVE, "the snapshot is recorded on the Unfold theme"
         SNAPSHOT.write_text(json.dumps(described, indent=1, sort_keys=True) + "\n")
     assert len(described) >= 5
-    assert described == json.loads(SNAPSHOT.read_text())
+    recorded = json.loads(SNAPSHOT.read_text())
+    if not UNFOLD_ACTIVE:
+        described = {label: _without_theme(entry) for label, entry in described.items()}
+        recorded = {label: _without_theme(entry) for label, entry in recorded.items()}
+    assert described == recorded

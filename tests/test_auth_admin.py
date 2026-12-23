@@ -24,10 +24,10 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group
 from django.test import override_settings
 
-from snapadmin.admin import UNFOLD_INSTALLED
 from snapadmin.auth_admin import apply_unfold_auth_admin
+from tests.theme import unfold_only
 
-pytestmark = pytest.mark.skipif(not UNFOLD_INSTALLED, reason="Unfold not installed")
+pytestmark = unfold_only
 
 User = get_user_model()
 

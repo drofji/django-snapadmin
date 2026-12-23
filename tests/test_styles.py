@@ -24,7 +24,8 @@ from pathlib import Path
 import pytest
 from django.contrib import admin
 
-from snapadmin.models import SnapModel, UNFOLD_INSTALLED
+from snapadmin.models import SnapModel
+from tests.theme import unfold_only
 
 CORE_CSS = "snapadmin/css/admin.css"
 UNFOLD_CSS = "snapadmin/css/admin-unfold.css"
@@ -94,7 +95,7 @@ class TestCssInjection:
         css = _media_css(Product)
         assert (UNFOLD_CSS in css) != (STOCK_CSS in css)
 
-    @pytest.mark.skipif(not UNFOLD_INSTALLED, reason="Unfold not installed")
+    @unfold_only
     def test_unfold_layer_when_unfold_installed(self):
         from demo.apps.shop.models import Product
         css = _media_css(Product)
@@ -128,13 +129,13 @@ class TestCssInjection:
             dj_admin.site.unregister(Product)
             dj_admin.site._registry[Product] = original
 
-    @pytest.mark.skipif(not UNFOLD_INSTALLED, reason="Unfold not installed")
+    @unfold_only
     def test_theme_layer_loaded_after_core(self):
         from demo.apps.shop.models import Product
         css = _media_css(Product)
         assert css.index(CORE_CSS) < css.index(UNFOLD_CSS)
 
-    @pytest.mark.skipif(not UNFOLD_INSTALLED, reason="Unfold not installed")
+    @unfold_only
     def test_theme_layer_listed_once(self):
         from demo.apps.shop.models import Product
         assert _media_css(Product).count(UNFOLD_CSS) == 1
@@ -229,7 +230,7 @@ class TestUnfoldSheetStaysMinimal:
 class TestRenderedAdminUsesTheThemeLayout:
     """End-to-end: the stock-admin rewrite must not reach a themed page."""
 
-    @pytest.mark.skipif(not UNFOLD_INSTALLED, reason="Unfold not installed")
+    @unfold_only
     def test_stock_sheet_is_not_linked(self, admin_client, product):
         html = admin_client.get(f"/admin/demo/product/{product.pk}/change/").content.decode()
         assert "admin-stock.css" not in html

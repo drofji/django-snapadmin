@@ -12,7 +12,8 @@ the `0.x` beta series.
 
 ## Unreleased
 
-Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table).
+Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table) and
+`collectstatic`.
 
 ### Breaking
 - `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
@@ -49,8 +50,15 @@ Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table).
 - The `celery` section's `error` and third-party alert-delivery errors carry the exception type only.
 - Slack alerts: `text` holds only the title; summary and lines are in one attachment. Update anything that
   reads the alert body from `text`.
+- `/schema/` also authenticates like the API and is `Cache-Control: private`; an invalid token sent
+  to it may now be refused.
+- CSV import detects the delimiter from the header line (comma, semicolon, tab, pipe; comma wins), honours
+  `sep=` and reads UTF-16 with BOM. A comma-less header containing `;`, tab or `|` is now split.
 
 ### Added
+- Reports: `snap_reports = [Report(...)]` adds grouped counts and sums to a "Reports" admin page and
+  `GET /api/reports/<app>/<model>/`. Fail closed for hidden fields, missing permissions and token scope.
+  Check `snapadmin.E044`.
 - Object history (`track_history`): snapshots after every change, restore from the admin or
   `/api/history/`, with masking, field guards, tenancy, retention, subject-request erasure and
   `snapadmin_redact_history --versions`. New checks `E043`, `W058`, `W059`.
@@ -111,12 +119,13 @@ Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table).
 - `snapadmin_redact_history` cleans old admin history (dry run by default).
 
 ### Changed
+- CI also runs the whole suite on Django's stock admin theme, and the browser scenarios on Firefox
+  and WebKit (the latter does not block a release). Django 6.1 is tested in an advisory job; it is
+  not officially supported yet, and `[celery]` does not install cleanly with it.
 - The job ETA uses recent progress only and is empty for the first two progress reports.
 - Dashboard and audit styles and scripts are static files now: run `collectstatic`.
-- `/schema/` also authenticates like the API and is `Cache-Control: private`; an invalid token sent
-  to it may now be refused.
-- CSV import detects the delimiter from the header line (comma, semicolon, tab, pipe; comma wins), honours
-  `sep=` and reads UTF-16 with BOM. A comma-less header containing `;`, tab or `|` is now split.
+- Translations: consistency pass; every new string is in all ten catalogs (machine-assisted). New
+  `docs/i18n/glossary.json` and `docs/i18n/REVIEWING.md`.
 - Slack alerts are coloured by severity and escape `&`, `<`, `>` (see *Breaking*).
 
 ### Security

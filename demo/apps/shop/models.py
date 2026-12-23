@@ -10,6 +10,7 @@ from snapadmin import fields as snap_fields, models as snap_models
 from snapadmin import validators
 from snapadmin.admin import SnapTabularInline, SnapStackedInline
 from snapadmin.api.views import snap_action
+from snapadmin.reports import Report
 from snapadmin.tenancy import tenant_field
 import uuid
 
@@ -95,6 +96,13 @@ class Product(snap_models.SnapModel):
 
     # Unfold: compress empty tab panels into collapsible sections
     compressed_fields = True
+    # A report across a relation: viewing it needs view_category as well.
+    snap_reports = [
+        Report(
+            "stock-value", title=_("Stock value per category"), group_by="category__name",
+            metrics={"products": "count", "value": ("sum", "price")}, order_by="-value",
+        ),
+    ]
     # Unfold: show a browser alert when the user tries to leave with unsaved changes
     warn_unsaved_form = True
     admin_tabs = [
@@ -294,6 +302,18 @@ class Order(snap_models.SnapModel):
     # two fields a client may actually set.
     api_write_fields = ["customer", "total"]
     subject_path = "customer__email"  # one hop to the Customer subject's email
+    # Reports (#reports): the admin's "Reports" page and
+    # GET /api/reports/demo/Order/. Counted per tenant; neither column is masked.
+    snap_reports = [
+        Report(
+            "orders-per-month", title=_("Orders per month"), group_by="created_at",
+            period="month", metrics={"count": "count", "total": ("sum", "total")}, chart="line",
+        ),
+        Report(
+            "orders-per-origin", title=_("Orders per customer origin"),
+            group_by="customer__origin",
+        ),
+    ]
     track_history = True  # tenant-scoped: each tenant sees only its own versions
 
     # @snap_action (#RFC1h) — a user-defined REST action, POST-only,

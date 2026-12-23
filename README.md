@@ -319,7 +319,7 @@ Adoption risk is the real question, so every answer below is something you can v
 | Question | Evidence |
 |---|---|
 | **Is it tested?** | **5,000+ tests** across **153 files** and **100% line and branch coverage** on the shipped package (11,000+ statements), enforced in CI — the build fails below 100% |
-| **On our Python and Django?** | Every push runs the full matrix: **Python 3.10–3.13 × Django 5.2 / 6.0** |
+| **On our Python and Django?** | Every push runs the full matrix: **Python 3.10–3.13 × Django 5.2 / 6.0**. Django 6.1 is tested in an advisory job; official support follows when `django-celery-beat` allows it, and `[celery]` cannot be installed cleanly with 6.1 today |
 | **Against a real database, or only SQLite?** | A separate CI job runs the **whole suite against PostgreSQL 16**, and a marker-gated suite against a **live Elasticsearch 8.13.0** — the same image the demo ships |
 | **Do the tests lean on each other?** | Every run is in **random order** (`pytest-randomly`), so a test that depends on another having run first fails instead of passing quietly |
 | **Will an upgrade break us?** | **340+ tests exist only to fail** if a public name, signature or default changes, under a written [API-stability policy](https://github.com/drofji/django-snapadmin/blob/main/SECURITY.md): deprecations warn before removal and name their replacement |
@@ -398,14 +398,16 @@ SQLite and PostgreSQL genuinely differ, both halves are written.
 
 ```bash
 python scripts/gates.py            # everything this machine can run; a gate it cannot is "not run", never "passed"
-python scripts/gates.py --release  # every gate must run, and pass
+python scripts/gates.py --release  # every release gate must run, and pass
+SNAPADMIN_TEST_ADMIN_THEME=stock pytest          # the whole suite, Django's stock admin
 pytest -m e2e                                    # the browser suite, Unfold admin
 SNAPADMIN_TEST_ADMIN_THEME=stock pytest -m e2e   # the browser suite, Django's stock admin
 ```
 
 The browser scenarios live in `tests/e2e/test_admin_flows.py`, `tests/e2e/test_admin_forms.py` and
 `tests/e2e/test_connectivity.py`; every page also fails on an uncaught JavaScript error, a missing
-asset or a 5xx. Their first run found defects no test-client test could see — a chart not drawn,
+asset or a 5xx. CI runs them on Chromium in the blocking job, and on Firefox and WebKit in
+`.github/workflows/browsers.yml`, which does not block a release. Their first run found defects no test-client test could see — a chart not drawn,
 relation fields missing from forms — each now pinned by a fast test as well.
 
 ## What is not in place yet
@@ -415,7 +417,6 @@ A quality section that only lists what exists is marketing. None of these is cla
 | Missing | Status |
 |---|---|
 | **Load testing** — throughput and latency under concurrent users. A library has no traffic of its own; this belongs in a project built on it | Not in this repository. No Locust, no k6 |
-| **Firefox and WebKit in CI** — the same scenarios run on them locally (`SNAPADMIN_E2E_BROWSER=firefox`) | Chromium only in CI |
 
 ---
 

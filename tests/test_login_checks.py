@@ -149,8 +149,12 @@ class TestLoginGuardInstalled:
         from django.contrib import admin
         from django.contrib.admin.forms import AdminAuthenticationForm
 
+        # The site behind the lazy proxy: monkeypatch cannot undo a proxied
+        # attribute that lives on the class, as it does on Django's stock site.
+        assert admin.site.name  # resolves the proxy
+        site = getattr(admin.site, "_wrapped", admin.site)
         for form in (None, AdminAuthenticationForm):
-            monkeypatch.setattr(admin.site, "login_form", form)
+            monkeypatch.setattr(site, "login_form", form)
             assert ids(checks.check_login_guard_installed(None)) == ["snapadmin.W046"]
 
     @override_settings(SNAPADMIN_LOGIN_GUARD_ADMIN=True)

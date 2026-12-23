@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 yaml = pytest.importorskip("yaml")
 
@@ -76,3 +77,16 @@ def test_only_this_workflow_can_upload():
         or "twine upload" in path.read_text(encoding="utf-8")
     ]
     assert uploading == ["publish.yml"]
+
+
+def test_the_next_django_runs_advisory_and_never_on_the_way_to_pypi():
+    """A Django release that is not supported yet may fail without blocking
+    anything; test.yml, which a release waits for, ignores no failure."""
+    workflows = WORKFLOW.parent
+    job = yaml.safe_load((workflows / "django-next.yml").read_text(encoding="utf-8"))["jobs"]["django-next"]
+
+    assert job["continue-on-error"] is True
+    assert any('"Django~=6.1.0"' in step.get("run", "") for step in job["steps"])
+    for gating in (WORKFLOW, workflows / "test.yml"):
+        parsed = yaml.safe_load(gating.read_text(encoding="utf-8"))  # comments dropped
+        assert "django-next" not in str(parsed), gating.name

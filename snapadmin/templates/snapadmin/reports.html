@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}{% load i18n static snapadmin_csp %}{% comment %}
+The declared reports of one model. Context is built by SnapReportsAdminMixin.reports_view().
+The tables need no JavaScript; charts.js draws the canvases from the json_script data.
+{% endcomment %}
+
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'snapadmin/css/reports.css' %}" {% snap_csp_nonce %}>
+{% endblock %}
+
+{% block content %}
+<div id="snapadmin-reports">
+    <p><a href="{{ changelist_url }}">&larr; {{ opts.verbose_name_plural|capfirst }}</a></p>
+
+    {% for item in items %}
+    <div class="module snap-report">
+        <h2>{{ item.title }}</h2>
+        {% if item.chart_data %}
+        <div class="snap-report-chart">
+            <canvas data-snap-chart="{{ item.chart_id }}" role="img" aria-label="{{ item.title }}"></canvas>
+        </div>
+        {{ item.chart_data|json_script:item.chart_id }}
+        {% endif %}
+        <table>
+            <thead><tr>{% for column in item.columns %}<th scope="col">{{ column.label }}</th>{% endfor %}</tr></thead>
+            <tbody>
+                {% for row in item.table %}
+                <tr>{% for value in row %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}</tr>
+                {% empty %}
+                <tr><td colspan="{{ item.columns|length }}">{% translate "No data." %}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% if item.truncated %}<p>{% translate "Only the first rows are shown." %}</p>{% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% if has_chart %}
+<script src="{% static 'snapadmin/vendor/chart.umd.min.js' %}" {% snap_csp_nonce %}></script>
+<script src="{% static 'snapadmin/js/charts.js' %}" {% snap_csp_nonce %}></script>
+{% endif %}
+{% endblock %}

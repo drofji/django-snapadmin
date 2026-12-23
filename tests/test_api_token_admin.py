@@ -15,6 +15,7 @@ from django.contrib import admin as django_admin
 
 from snapadmin.admin import APITokenAdmin
 from snapadmin.models import APIToken
+from tests.theme import badge, column_value
 
 
 @pytest.fixture
@@ -37,30 +38,19 @@ class TestAllowedModelsWidget:
 @pytest.mark.django_db
 class TestMaskedKey:
     def test_only_the_prefix_is_shown_beside_the_mask(self, token_admin, api_token):
-        label, *rest = token_admin.masked_key(api_token)
+        label = column_value(token_admin.masked_key(api_token))
 
         assert label == f"{api_token.token_prefix}••••••••"
-        # Unfold's display contract is a 3-tuple; the other two slots are unused.
-        assert rest == [None, None]
         assert api_token.token_key not in label
 
 
 @pytest.mark.django_db
 class TestStatusBadge:
     def test_a_valid_token_reads_as_active(self, token_admin, api_token):
-        label, state = token_admin.status_badge(api_token)
-
-        assert str(label) == "Active"
-        assert state == "success"
+        assert token_admin.status_badge(api_token) == badge("Active", "success")
 
     def test_a_deactivated_token_reads_as_disabled(self, token_admin, inactive_token):
-        label, state = token_admin.status_badge(inactive_token)
-
-        assert str(label) == "Disabled"
-        assert state == "danger"
+        assert token_admin.status_badge(inactive_token) == badge("Disabled", "danger")
 
     def test_an_expired_token_reads_as_expired(self, token_admin, expired_token):
-        label, state = token_admin.status_badge(expired_token)
-
-        assert str(label) == "Expired"
-        assert state == "warning"
+        assert token_admin.status_badge(expired_token) == badge("Expired", "warning")

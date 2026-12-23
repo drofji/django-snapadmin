@@ -1,0 +1,49 @@
+name: Django next (advisory)
+
+# The suite on a Django release that is not supported yet. Advisory: it reports and never blocks,
+# and publish.yml does not call it.
+#
+# Django 6.1: `django-celery-beat` 2.9.0, the latest release, requires `Django<6.1`, so pip warns
+# about the conflict when Django is upgraded below. Once a release allows 6.1, add it to the matrix
+# and classifiers and delete this file.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  django-next:
+    name: py3.13 · Django 6.1
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r demo/requirements.txt
+          pip install "Django~=6.1.0"
+
+      - name: Install the age CLI (binary backend for AGE-encrypted backups)
+        run: sudo apt-get update && sudo apt-get install -y age
+
+      - name: Show resolved versions
+        run: python -c "import django; print('Django', django.get_version())"
+
+      - name: Run the suite
+        run: python -m pytest

@@ -19,6 +19,7 @@ from decimal import Decimal
 import pytest
 
 from demo.apps.shop.templatetags import demo_dashboard as tag_module
+from tests.theme import unfold_only
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -96,6 +97,7 @@ class TestDemoDashboardTag:
         )
         assert tag_module._disk_usage_percent() == 0
 
+    @unfold_only
     def test_rendered_panel_shows_the_numbers(self, admin_client, order):
         html = admin_client.get("/admin/").content.decode()
         assert "99.99" in html
@@ -128,6 +130,7 @@ class TestAdminIndexUnderEitherTheme:
 
     PANEL_HEADING = "SnapAdmin Custom Dashboard"
 
+    @unfold_only
     def test_the_themed_admin_shows_the_panel(self, admin_client):
         html = admin_client.get("/admin/").content.decode()
 

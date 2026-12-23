@@ -3616,6 +3616,23 @@ def check_history_subject_path(app_configs, **kwargs) -> list[CheckMessage]:
     return messages
 
 
+def check_reports(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E044``: a ``snap_reports`` declaration that cannot be run."""
+    from snapadmin.reports import configuration_problems
+
+    return [
+        Error(
+            f"{model._meta.label}: {problem}",
+            hint="A broken report is neither listed nor served.",
+            obj=model,
+            id="snapadmin.E044",
+        )
+        for model in apps.get_models()
+        if is_registered(model)
+        for problem in configuration_problems(model)
+    ]
+
+
 ALL_CHECKS = [
     check_export_sources,
     check_api_throttle_classes,
@@ -3681,6 +3698,7 @@ ALL_CHECKS = [
     check_export_dir_exposed,
     check_registered_inlines,
     check_save_rows_is_called,
+    check_reports,
 ]
 
 

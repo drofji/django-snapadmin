@@ -1,0 +1,16 @@
+/* The reports page (snapadmin/reports.html). Inherits the theme's colours. */
+
+.snap-report {
+    margin-bottom: 1.5rem;
+}
+
+.snap-report table {
+    width: 100%;
+}
+
+/* charts.js fills its container (maintainAspectRatio: false). */
+.snap-report-chart {
+    position: relative;
+    height: 18rem;
+    margin: 0.75rem 0;
+}

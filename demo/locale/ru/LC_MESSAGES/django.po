@@ -522,6 +522,15 @@ msgstr "Дополнительные настройки"
 msgid "Ping the external dead man's switch"
 msgstr "Отправить сигнал внешнему «мёртвому выключателю»"
 
+msgid "Stock value per category"
+msgstr "Стоимость запасов по категориям"
+
+msgid "Orders per month"
+msgstr "Заказы по месяцам"
+
+msgid "Orders per customer origin"
+msgstr "Заказы по источникам клиентов"
+
 #, fuzzy
 #~| msgid "System dashboard"
 #~ msgid "System Health"

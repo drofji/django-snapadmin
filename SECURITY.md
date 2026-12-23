@@ -74,6 +74,11 @@ be removed: a `DeprecationWarning` for a Python name, a notice on stderr for a m
 (so a cron job piping stdout still surfaces it). Both name the replacement. A security fix that
 cannot be made backward-compatible is the one exception, and is documented as such in the advisory.
 
+**Removed in `0.1.0b12`** (announced for `1.0`): the `skipped: True` key of an unclaimed import
+job's summary (use `outcome == "job_skipped"`), `SnapModel._delete_pks_from_es()` (use
+`delete_pks_from_es()`) and `SnapModel.admin_sections` (use the fields' `tab` / `row` or
+`admin_overrides["fieldsets"]`; a model that still sets it is `snapadmin.E032`).
+
 **Removed in `0.1.0b8`**, per the announced beta-series removal window — upgrading from any
 older pre-`0.1.0b8` release needs the corresponding change:
 

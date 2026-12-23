@@ -100,7 +100,10 @@ class TestInstallNestedApps:
     def test_wraps_and_regroups_then_idempotent(self):
         from django.contrib import admin
 
-        site = admin.site
+        # The site behind the lazy proxy (Django's stock admin): the proxy's own
+        # __dict__ does not hold what the cleanup below has to remove.
+        assert admin.site.name
+        site = getattr(admin.site, "_wrapped", admin.site)
         try:
             # Stub the original so the wrapper has a known app_list to regroup.
             site.get_app_list = lambda request, app_label=None: _app_list()

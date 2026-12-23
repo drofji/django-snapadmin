@@ -9,6 +9,9 @@ Each notable change should be a paragraph or bullet, explaining what changed and
 
 Every release carries a `Breaking` heading, including a pre-release. If nothing broke, write "None." under it explicitly — an absent heading reads as "nobody checked", not as "safe to skip".
 
+Upgrading: run ``migrate`` (``snapadmin.0009`` to ``0011`` add columns and a table) and
+``collectstatic`` (new static files).
+
 Breaking
 --------
 
@@ -89,8 +92,21 @@ Breaking
   attachment coloured by severity, and ``&``, ``<``, ``>`` are escaped. Update anything that reads the alert
   body from ``text``.
 
+* ``/schema/`` also authenticates with the API's authentication classes and answers
+  ``Cache-Control: private``: an invalid token sent to it may now get ``401``/``403``.
+
+* **CSV import detects the delimiter** from the header line (comma, semicolon, tab, pipe; comma wins),
+  honours Excel's ``sep=`` line and reads UTF-16 with BOM. A comma-less header containing ``;``, tab or ``|``
+  is now split; before it was one column.
+
 Added
 -----
+
+* **Reports** (``snap_reports = [Report(...)]`` or ``@snap_model(snap_reports=[...])``): rows grouped by a
+  field or relation path with counts, sums, averages, minimum, maximum and distinct counts, optionally per
+  day to year. Shown on a "Reports" admin page with charts and served at
+  ``GET /api/reports/<app>/<model>/[<name>/]``. A report reaching a hidden field, a model the caller may
+  not view or a token does not cover is refused; rows are tenant-scoped. New check ``snapadmin.E044``.
 
 * **Object history** (``snapadmin.history``): ``track_history = True`` (or ``@snap_model(track_history=True)``)
   stores a snapshot after every change and restores a version, a deleted row included, from the admin
@@ -188,7 +204,7 @@ Added
   in alert subjects and in the JSON webhook (``source_name``).
 
 * **``snapadmin_import --encoding`` and ``--delimiter``** (``start_import(..., encoding=None,
-  delimiter=None)``), for example ``--encoding cp1252 --delimiter ";"``. Decimal commas are not converted.
+  delimiter=None)``), for example ``--encoding cp1252 --delimiter ";"``. Decimal commas are converted only with ``--decimal-comma``.
 
 * **``EsMirrorMixin``** (``snapadmin.EsMirrorMixin``, also in ``snapadmin.models``) gives a plain
   ``@snap_model`` model the Elasticsearch mirror: inherit it and set
@@ -269,6 +285,10 @@ Added
 Changed
 -------
 
+* CI also runs the whole suite on Django's stock admin theme, and the browser scenarios on Firefox and
+  WebKit (the latter does not block a release). Django 6.1 is tested in an advisory job; it is not
+  officially supported yet, and ``[celery]`` does not install cleanly with it.
+
 * The job ETA is computed over a window of recent progress reports instead of the whole run. It is empty
   until three samples exist (the first two progress reports).
 
@@ -277,12 +297,10 @@ Changed
   template that overrides ``snapadmin/dashboard.html``, ``audit_diff.html``, ``audit_timeline.html`` or
   ``language_switcher.html`` keeps working but does not get the change.
 
-* ``/schema/`` also authenticates with the API's authentication classes and answers
-  ``Cache-Control: private``: an invalid token sent to it may now get ``401``/``403``.
-
-* **CSV import detects the delimiter** from the header line (comma, semicolon, tab, pipe; comma wins),
-  honours Excel's ``sep=`` line and reads UTF-16 with BOM. A comma-less header containing ``;``, tab or ``|``
-  is now split; before it was one column.
+* **Translations: consistency pass.** Every new string is in all ten catalogs (machine-assisted for every
+  locale except ``en``; the new Russian strings are not yet read by the maintainer). German, Italian and
+  the demo catalogs use one term for the audit log. New ``docs/i18n/glossary.json`` and
+  ``docs/i18n/REVIEWING.md`` (how a native speaker reviews a locale).
 
 Fixed
 -----

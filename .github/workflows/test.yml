@@ -8,6 +8,10 @@ name: Tests
 # eighth, `static-analysis`, runs Ruff (lint, format, security rules), mypy and `pip check`. The
 # ninth, `browser-e2e`, drives the generated admin in a real browser, under both admin themes. The
 # tenth, `lowest-deps`, runs the suite with every dependency at the minimum pyproject.toml declares.
+# The eleventh, `stock-theme`, runs the suite on Django's stock admin instead of Unfold.
+#
+# Advisory checks live outside this file, so they never gate a release: browsers.yml (Firefox and
+# WebKit) and django-next.yml (the next Django version).
 #
 # Every one of these commands is reproduced locally by `python scripts/gates.py`
 # (tests/test_gates_script.py fails if a step here has no gate there).
@@ -355,3 +359,38 @@ jobs:
 
       - name: The suite, every dependency at its declared minimum
         run: python scripts/gates.py lowest-deps
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # The ordinary suite on Django's stock admin.
+  #
+  # The matrix above runs with django-unfold installed, and the theme is fixed
+  # per process at import time, so none of its jobs ever builds the generated
+  # admin on Django's own classes — which the package supports just as fully.
+  #
+  # ONE job, ONE combination. No coverage gate: the matrix enforces it, and the
+  # two themes legitimately take different branches.
+  stock-theme:
+    name: Stock admin theme · py3.12 · Django 5.2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r demo/requirements.txt
+          pip install "Django~=5.2.0"
+
+      - name: Install the age CLI (binary backend for AGE-encrypted backups)
+        run: sudo apt-get update && sudo apt-get install -y age
+
+      - name: The suite on Django's stock admin
+        env:
+          SNAPADMIN_TEST_ADMIN_THEME: stock
+        run: python -m pytest --hypothesis-profile=ci

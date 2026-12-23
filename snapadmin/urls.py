@@ -88,6 +88,7 @@ if REST_API_ENABLED:
         from snapadmin.api.history import ObjectHistoryViewSet
         from snapadmin.api.offline import OfflineModelsView, OfflineModelDataView
         from snapadmin.api.reindex import ESReindexView
+        from snapadmin.api.reports import ReportViewSet
     except ImportError as exc:
         raise _missing_dependency(
             "The REST API", "SNAPADMIN_REST_API_ENABLED", REST_EXTRA, exc
@@ -126,6 +127,17 @@ if REST_API_ENABLED:
             "history/<str:app_label>/<str:model_name>/<str:object_id>/<int:version_id>/restore/",
             ObjectHistoryViewSet.as_view({"post": "restore"}),
             name="object-history-restore",
+        ),
+        # Declared aggregate reports (snapadmin.reports)
+        path(
+            "reports/<str:app_label>/<str:model_name>/",
+            ReportViewSet.as_view({"get": "list"}),
+            name="report-list",
+        ),
+        path(
+            "reports/<str:app_label>/<str:model_name>/<slug:name>/",
+            ReportViewSet.as_view({"get": "retrieve"}),
+            name="report-detail",
         ),
         # Health check
         path("health/", HealthCheckView.as_view(), name="api-health"),

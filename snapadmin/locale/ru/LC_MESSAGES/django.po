@@ -796,6 +796,146 @@ msgstr "Единственный арендатор, в котором рабо�
 msgid "This tenant is not available to the token's owner."
 msgstr "Этот арендатор недоступен владельцу токена."
 
+msgid "The version was restored."
+msgstr "Версия восстановлена."
+
+#, python-format
+msgid "Fields not restored: %(fields)s"
+msgstr "Невосстановленные поля: %(fields)s"
+
+#, python-format
+msgid "Versions of %(name)s"
+msgstr "Версии объекта «%(name)s»"
+
+#, python-format
+msgid "Reports: %(name)s"
+msgstr "Отчёты: %(name)s"
+
+#, python-format
+msgid "Export: %(label)s"
+msgstr "Экспорт: %(label)s"
+
+msgid "Download"
+msgstr "Скачать"
+
+msgid "File"
+msgstr "Файл"
+
+msgid "You may not start this export."
+msgstr "У вас нет права запускать этот экспорт."
+
+#, python-format
+msgid "Select at most %(limit)d rows for one export."
+msgstr "Для одного экспорта выберите не более %(limit)d строк."
+
+msgid "Background export requires Celery, which is not installed."
+msgstr "Для фонового экспорта требуется Celery, который не установлен."
+
+msgid "No single tenant is bound to this request, so nothing was exported."
+msgstr "К этому запросу не привязан один арендатор, поэтому ничего не экспортировано."
+
+msgid "The export was started. See Export jobs for the file."
+msgstr "Экспорт запущен. Файл появится в заданиях экспорта."
+
+msgid "Snapshot"
+msgstr "Снимок"
+
+msgid "Changed Fields"
+msgstr "Изменённые поля"
+
+msgid "Subject Reference"
+msgstr "Ссылка на субъекта"
+
+msgid "Object Version"
+msgstr "Версия объекта"
+
+msgid "Object Versions"
+msgstr "Версии объектов"
+
+msgid "Object versions are immutable and cannot be modified."
+msgstr "Версии объектов неизменяемы и не могут быть изменены."
+
+msgid "Object versions are immutable and cannot be deleted."
+msgstr "Версии объектов неизменяемы и не могут быть удалены."
+
+msgid "History is not tracked for this model."
+msgstr "Для этой модели история не ведётся."
+
+msgid "The stored state conflicts with the current data and cannot be restored."
+msgstr "Сохранённое состояние конфликтует с текущими данными и не может быть восстановлено."
+
+#, python-format
+msgid "Cannot re-create the object: the required field “%(field)s” is not stored."
+msgstr "Невозможно воссоздать объект: обязательное поле «%(field)s» не сохранено."
+
+#, python-format
+msgid "Cannot re-create the object: you may not set the field “%(field)s”."
+msgstr "Невозможно воссоздать объект: у вас нет права задавать поле «%(field)s»."
+
+msgid "Restored"
+msgstr "Восстановлено"
+
+msgid "Decimal Comma"
+msgstr "Десятичная запятая"
+
+msgid "XLSX Sheet"
+msgstr "Лист XLSX"
+
+msgid "Find Existing"
+msgstr "Поиск существующих"
+
+msgid "Name of the duplicate hook this job was started with. A record only: it is never imported from the database."
+msgstr "Имя обработчика дубликатов, с которым было запущено это задание. Только для учёта: из базы данных он никогда не импортируется."
+
+msgid "Progress Samples"
+msgstr "Замеры прогресса"
+
+#, python-format
+msgid "You cannot add this object: you may not fill in the required field(s) %(fields)s."
+msgstr "Вы не можете добавить этот объект: у вас нет права заполнять обязательные поля %(fields)s."
+
+msgid "Count"
+msgstr "Количество"
+
+msgid "Reports"
+msgstr "Отчёты"
+
+msgid "Change language"
+msgstr "Сменить язык"
+
+msgid "Versions"
+msgstr "Версии"
+
+msgid "Restore this version"
+msgstr "Восстановить эту версию"
+
+msgid "No versions have been stored for this object."
+msgstr "Для этого объекта не сохранено ни одной версии."
+
+msgid "Newer"
+msgstr "Более новые"
+
+msgid "Older"
+msgstr "Более старые"
+
+msgid "No data."
+msgstr "Нет данных."
+
+msgid "Only the first rows are shown."
+msgstr "Показаны только первые строки."
+
+msgid "Progress"
+msgstr "Ход выполнения"
+
+msgid "Please correct the errors below."
+msgstr "Исправьте ошибки ниже."
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "Finish"
+msgstr "Завершить"
+
 #~ msgid "English"
 #~ msgstr "Английский"
 

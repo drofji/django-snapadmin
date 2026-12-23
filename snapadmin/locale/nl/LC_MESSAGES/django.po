@@ -808,6 +808,146 @@ msgstr "De enige tenant waarin dit token werkt. Leeg: de tenant wordt uit het ve
 msgid "This tenant is not available to the token's owner."
 msgstr "Deze tenant is niet beschikbaar voor de eigenaar van het token."
 
+msgid "The version was restored."
+msgstr "De versie is hersteld."
+
+#, python-format
+msgid "Fields not restored: %(fields)s"
+msgstr "Niet herstelde velden: %(fields)s"
+
+#, python-format
+msgid "Versions of %(name)s"
+msgstr "Versies van %(name)s"
+
+#, python-format
+msgid "Reports: %(name)s"
+msgstr "Rapporten: %(name)s"
+
+#, python-format
+msgid "Export: %(label)s"
+msgstr "Export: %(label)s"
+
+msgid "Download"
+msgstr "Downloaden"
+
+msgid "File"
+msgstr "Bestand"
+
+msgid "You may not start this export."
+msgstr "U mag deze export niet starten."
+
+#, python-format
+msgid "Select at most %(limit)d rows for one export."
+msgstr "Selecteer voor één export hoogstens %(limit)d rijen."
+
+msgid "Background export requires Celery, which is not installed."
+msgstr "Exporteren op de achtergrond vereist Celery, dat niet is geïnstalleerd."
+
+msgid "No single tenant is bound to this request, so nothing was exported."
+msgstr "Aan dit verzoek is niet precies één tenant gekoppeld, dus er is niets geëxporteerd."
+
+msgid "The export was started. See Export jobs for the file."
+msgstr "De export is gestart. Het bestand staat bij Exporttaken."
+
+msgid "Snapshot"
+msgstr "Momentopname"
+
+msgid "Changed Fields"
+msgstr "Gewijzigde velden"
+
+msgid "Subject Reference"
+msgstr "Verwijzing naar betrokkene"
+
+msgid "Object Version"
+msgstr "Objectversie"
+
+msgid "Object Versions"
+msgstr "Objectversies"
+
+msgid "Object versions are immutable and cannot be modified."
+msgstr "Objectversies zijn onveranderlijk en kunnen niet worden gewijzigd."
+
+msgid "Object versions are immutable and cannot be deleted."
+msgstr "Objectversies zijn onveranderlijk en kunnen niet worden verwijderd."
+
+msgid "History is not tracked for this model."
+msgstr "Voor dit model wordt geen geschiedenis bijgehouden."
+
+msgid "The stored state conflicts with the current data and cannot be restored."
+msgstr "De opgeslagen toestand conflicteert met de huidige gegevens en kan niet worden hersteld."
+
+#, python-format
+msgid "Cannot re-create the object: the required field “%(field)s” is not stored."
+msgstr "Het object kan niet opnieuw worden aangemaakt: het verplichte veld ‘%(field)s’ is niet opgeslagen."
+
+#, python-format
+msgid "Cannot re-create the object: you may not set the field “%(field)s”."
+msgstr "Het object kan niet opnieuw worden aangemaakt: u mag het veld ‘%(field)s’ niet instellen."
+
+msgid "Restored"
+msgstr "Hersteld"
+
+msgid "Decimal Comma"
+msgstr "Decimale komma"
+
+msgid "XLSX Sheet"
+msgstr "XLSX-werkblad"
+
+msgid "Find Existing"
+msgstr "Bestaande zoeken"
+
+msgid "Name of the duplicate hook this job was started with. A record only: it is never imported from the database."
+msgstr "Naam van de duplicaathook waarmee deze taak is gestart. Alleen ter registratie: deze wordt nooit uit de database geïmporteerd."
+
+msgid "Progress Samples"
+msgstr "Voortgangsmetingen"
+
+#, python-format
+msgid "You cannot add this object: you may not fill in the required field(s) %(fields)s."
+msgstr "U kunt dit object niet toevoegen: u mag de verplichte velden %(fields)s niet invullen."
+
+msgid "Count"
+msgstr "Aantal"
+
+msgid "Reports"
+msgstr "Rapporten"
+
+msgid "Change language"
+msgstr "Taal wijzigen"
+
+msgid "Versions"
+msgstr "Versies"
+
+msgid "Restore this version"
+msgstr "Deze versie herstellen"
+
+msgid "No versions have been stored for this object."
+msgstr "Voor dit object zijn geen versies opgeslagen."
+
+msgid "Newer"
+msgstr "Nieuwer"
+
+msgid "Older"
+msgstr "Ouder"
+
+msgid "No data."
+msgstr "Geen gegevens."
+
+msgid "Only the first rows are shown."
+msgstr "Alleen de eerste rijen worden getoond."
+
+msgid "Progress"
+msgstr "Voortgang"
+
+msgid "Please correct the errors below."
+msgstr "Corrigeer de onderstaande fouten."
+
+msgid "Back"
+msgstr "Terug"
+
+msgid "Finish"
+msgstr "Voltooien"
+
 #~ msgid "English"
 #~ msgstr "Engels"
 

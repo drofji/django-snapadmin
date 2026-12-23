@@ -800,6 +800,146 @@ msgstr "Jedyny najemca, w którym działa ten token. Puste: najemca jest ustalan
 msgid "This tenant is not available to the token's owner."
 msgstr "Ten najemca nie jest dostępny dla właściciela tokenu."
 
+msgid "The version was restored."
+msgstr "Wersja została przywrócona."
+
+#, python-format
+msgid "Fields not restored: %(fields)s"
+msgstr "Nieprzywrócone pola: %(fields)s"
+
+#, python-format
+msgid "Versions of %(name)s"
+msgstr "Wersje obiektu %(name)s"
+
+#, python-format
+msgid "Reports: %(name)s"
+msgstr "Raporty: %(name)s"
+
+#, python-format
+msgid "Export: %(label)s"
+msgstr "Eksport: %(label)s"
+
+msgid "Download"
+msgstr "Pobierz"
+
+msgid "File"
+msgstr "Plik"
+
+msgid "You may not start this export."
+msgstr "Nie masz uprawnień do uruchomienia tego eksportu."
+
+#, python-format
+msgid "Select at most %(limit)d rows for one export."
+msgstr "Dla jednego eksportu wybierz najwyżej %(limit)d wierszy."
+
+msgid "Background export requires Celery, which is not installed."
+msgstr "Eksport w tle wymaga pakietu Celery, który nie jest zainstalowany."
+
+msgid "No single tenant is bound to this request, so nothing was exported."
+msgstr "Z tym żądaniem nie jest powiązany jeden najemca, więc niczego nie wyeksportowano."
+
+msgid "The export was started. See Export jobs for the file."
+msgstr "Eksport został uruchomiony. Plik znajdziesz w zadaniach eksportu."
+
+msgid "Snapshot"
+msgstr "Migawka"
+
+msgid "Changed Fields"
+msgstr "Zmienione pola"
+
+msgid "Subject Reference"
+msgstr "Odniesienie do osoby, której dane dotyczą"
+
+msgid "Object Version"
+msgstr "Wersja obiektu"
+
+msgid "Object Versions"
+msgstr "Wersje obiektów"
+
+msgid "Object versions are immutable and cannot be modified."
+msgstr "Wersje obiektów są niezmienne i nie można ich modyfikować."
+
+msgid "Object versions are immutable and cannot be deleted."
+msgstr "Wersje obiektów są niezmienne i nie można ich usunąć."
+
+msgid "History is not tracked for this model."
+msgstr "Dla tego modelu historia nie jest prowadzona."
+
+msgid "The stored state conflicts with the current data and cannot be restored."
+msgstr "Zapisany stan koliduje z bieżącymi danymi i nie można go przywrócić."
+
+#, python-format
+msgid "Cannot re-create the object: the required field “%(field)s” is not stored."
+msgstr "Nie można ponownie utworzyć obiektu: wymagane pole „%(field)s” nie jest zapisane."
+
+#, python-format
+msgid "Cannot re-create the object: you may not set the field “%(field)s”."
+msgstr "Nie można ponownie utworzyć obiektu: nie masz uprawnień do ustawienia pola „%(field)s”."
+
+msgid "Restored"
+msgstr "Przywrócono"
+
+msgid "Decimal Comma"
+msgstr "Przecinek dziesiętny"
+
+msgid "XLSX Sheet"
+msgstr "Arkusz XLSX"
+
+msgid "Find Existing"
+msgstr "Wyszukiwanie istniejących"
+
+msgid "Name of the duplicate hook this job was started with. A record only: it is never imported from the database."
+msgstr "Nazwa hooka duplikatów, z którym uruchomiono to zadanie. Tylko informacyjnie: nigdy nie jest importowany z bazy danych."
+
+msgid "Progress Samples"
+msgstr "Próbki postępu"
+
+#, python-format
+msgid "You cannot add this object: you may not fill in the required field(s) %(fields)s."
+msgstr "Nie możesz dodać tego obiektu: nie masz uprawnień do wypełnienia wymaganych pól %(fields)s."
+
+msgid "Count"
+msgstr "Liczba"
+
+msgid "Reports"
+msgstr "Raporty"
+
+msgid "Change language"
+msgstr "Zmień język"
+
+msgid "Versions"
+msgstr "Wersje"
+
+msgid "Restore this version"
+msgstr "Przywróć tę wersję"
+
+msgid "No versions have been stored for this object."
+msgstr "Dla tego obiektu nie zapisano żadnych wersji."
+
+msgid "Newer"
+msgstr "Nowsze"
+
+msgid "Older"
+msgstr "Starsze"
+
+msgid "No data."
+msgstr "Brak danych."
+
+msgid "Only the first rows are shown."
+msgstr "Wyświetlane są tylko pierwsze wiersze."
+
+msgid "Progress"
+msgstr "Postęp"
+
+msgid "Please correct the errors below."
+msgstr "Popraw poniższe błędy."
+
+msgid "Back"
+msgstr "Wstecz"
+
+msgid "Finish"
+msgstr "Zakończ"
+
 #~ msgid "English"
 #~ msgstr "Angielski"
 

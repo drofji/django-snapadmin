@@ -103,6 +103,9 @@ def fresh_decision(monkeypatch):
 class TestTheDecision:
     def test_a_listed_unfold_that_fails_to_import_is_logged_and_warned(self, fresh_decision, monkeypatch):
         import builtins
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(unfold_compat, "settings", SimpleNamespace(INSTALLED_APPS=["unfold"]))
 
         real_import = builtins.__import__
 

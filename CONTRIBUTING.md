@@ -13,7 +13,7 @@ agents; update it when the layout, a command or a rule it states changes.
   `python demo/manage.py <command>` (it puts the repo root on `sys.path` itself). Docker runs
   via `docker compose -f demo/docker-compose.yml up --build`. See [`demo/README.md`](demo/README.md).
 - **Before you push — one command runs every gate CI runs:** `python scripts/gates.py`. It runs
-  the suite with the coverage gate, Ruff + mypy, `pip check`, the browser suite under both themes
+  the suite with the coverage gate and again on the stock admin theme, Ruff + mypy, `pip check`, the browser suite under both themes
   and — when `SNAPADMIN_TEST_POSTGRES`/`SNAPADMIN_TEST_ES_URL`
   point at running services, and `pg_dump`/`psql` are on `PATH` (the PostgreSQL run executes a real
   backup round trip) — the PostgreSQL and Elasticsearch job. Those variables reach that gate only,
@@ -21,8 +21,9 @@ agents; update it when the layout, a command or a rule it states changes.
   is reported as **not run** with what it needs, never as passed; a gate you name that cannot run
   fails. `--list` shows each gate's exact commands and the CI job that runs them. By name:
   `security` (the security regression suite on its own), `lowest-deps` (needs `uv`: the suite with
-  every dependency at its declared minimum, as CI's `lowest-deps` job runs it) and `dist`;
-  `--release` runs all of them plus the sdist/wheel build and `twine check`, and fails if any gate
+  every dependency at its declared minimum, as CI's `lowest-deps` job runs it), `browsers`
+  (Firefox and WebKit; no release waits for it) and `dist`;
+  `--release` runs all of them but `browsers`, plus the sdist/wheel build and `twine check`, and fails if any gate
   could not run. The only thing
   it cannot reproduce is the six-job Python × Django matrix. `tests/test_gates_script.py` fails
   when a CI step appears that no gate reproduces.
@@ -111,6 +112,10 @@ agents; update it when the layout, a command or a rule it states changes.
   CI runs both of the above in one job, on one Python/Django combination — a backend difference
   does not depend on the interpreter version, so spreading it across the matrix would cost six
   times the minutes to learn the same thing.
+- **Both admin themes.** The whole suite passes on Unfold (the default) and on Django's stock
+  admin: `SNAPADMIN_TEST_ADMIN_THEME=stock pytest`, CI's `stock-theme` job. Use the helpers in
+  `tests/theme.py`; `unfold_only` is for tests whose subject is Unfold, and
+  `tests/test_theme_neutrality.py` lists the files that may use it.
 - **Browser E2E** (`tests/e2e/`, marker `e2e`, deselected by default) drives the generated admin
   in a real browser against the demo project on pytest-django's live server. Playwright is a
   dev-only tool; install it and its browser once, then run the suite once per admin theme — the
@@ -122,6 +127,8 @@ agents; update it when the layout, a command or a rule it states changes.
   SNAPADMIN_TEST_ADMIN_THEME=stock pytest -m e2e   # Django's stock admin
   ```
 
+  CI's blocking job uses Chromium; `.github/workflows/browsers.yml` runs Firefox and WebKit without
+  blocking a release (`python scripts/gates.py browsers`).
   `SNAPADMIN_E2E_BROWSER=firefox|webkit` swaps the engine (after `playwright install <engine>`),
   `SNAPADMIN_E2E_HEADED=1` shows the window. A failing test leaves a trace in
   `test-results/e2e/` — `playwright show-trace <zip>` replays every step with its DOM, network
@@ -150,6 +157,9 @@ agents; update it when the layout, a command or a rule it states changes.
   files. **Native speakers wanted:** only `en` and
   `ru` have been reviewed by one; `de`, `de_CH`, `es`, `fr`, `fr_CH`, `it`, `nl` and `pl` are
   machine-assisted — a review of any of them is one of the most useful contributions there is.
+  How to do it: [docs/i18n/REVIEWING.md](docs/i18n/REVIEWING.md). Terms are fixed in
+  [docs/i18n/glossary.json](docs/i18n/glossary.json), and `tests/test_translation_consistency.py`
+  holds the catalogs to each other.
 - **Security fixes:** a fix ships with its regression test **and** an entry in
   `tests/security_regressions.py` naming that test, next to its note under *Security* in
   `docs/releases/Unreleased.txt`. `tests/test_security_regressions.py` fails when a Security

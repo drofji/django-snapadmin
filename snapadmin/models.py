@@ -1294,6 +1294,10 @@ class SnapModel(AdminGenMixin, EsMirrorMixin):
     history_retention_days: int | None = None
     history_exclude_fields: Sequence[str] = ()
 
+    # Declared aggregate reports (snapadmin.reports): a list of Report objects,
+    # shown on the admin's reports page and served by the REST API.
+    snap_reports: Sequence[Any] = ()
+
     # Multi-tenancy (#FUT1). Set tenant_scoped = True and add a tenant column
     # (snapadmin.tenancy.tenant_field()) to opt this model into row-level
     # tenant isolation. Once set, every generated surface — the admin, the
@@ -1705,6 +1709,7 @@ def snap_model(
     track_history: bool = _UNSET,
     history_retention_days: int | None = _UNSET,
     history_exclude_fields: Sequence[str] = _UNSET,
+    snap_reports: Sequence[Any] = _UNSET,
     admin_enabled: bool = _UNSET,
     admin_read_only: bool | Collection[str] = _UNSET,
     admin_list_display_pk: bool | None = _UNSET,
@@ -1866,6 +1871,9 @@ def snap_model(
     snapshot after every change; ``history_retention_days`` (default: the setting
     ``SNAPADMIN_HISTORY_RETENTION_DAYS``) and ``history_exclude_fields`` tune it.
 
+    **Reports** (:mod:`snapadmin.reports`): ``snap_reports=[Report(...)]`` declares
+    aggregate reports of the model.
+
     :raises TypeError: if applied to anything that is not a ``models.Model``
         subclass, or a retention, history or admin keyword has the wrong type.
     :raises ValueError: if ``data_retention_days`` is negative.
@@ -1902,6 +1910,8 @@ def snap_model(
         "track_history": track_history,
         "history_retention_days": history_retention_days,
         "history_exclude_fields": history_exclude_fields,
+        # A wrong type is kept as given, for snapadmin.E044 to report.
+        "snap_reports": list(snap_reports) if isinstance(snap_reports, tuple) else snap_reports,
     }
     if track_history is not _UNSET and not isinstance(track_history, bool):
         raise TypeError(f"track_history must be a bool, got {track_history!r}.")
