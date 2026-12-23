@@ -74,6 +74,10 @@ class SnapAdminConfig(AppConfig):
 
         connect_es_delete_receivers()
 
+        from snapadmin.history import connect_history_receivers
+
+        connect_history_receivers()
+
         install_nested_apps()
 
         from snapadmin.sharding.registration import configure_sharding

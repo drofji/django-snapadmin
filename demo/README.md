@@ -256,6 +256,15 @@ curl -X POST -H "Authorization: Token <key>" -H "Content-Type: application/json"
 `SNAPADMIN_API_THROTTLE_CLASSES` with generous limits. `SNAPADMIN_SCHEMA_PER_CALLER=True` narrows
 the whole OpenAPI schema to the caller.
 
+## Admin extras on display
+
+* **An inline from outside** — `demo/apps/shop/admin.py` adds a view-only "Order Items" box to
+  Product's generated admin with `register_inline()`; it shows once a product has sales.
+* **`save_rows`** — commented example in `OrderItemInline` (`demo/apps/shop/models.py`).
+* **`filter_title`** — the `available` filter of the product list is headed "In Stock".
+* **Step forms** — `/demo/customer-wizard/` (`demo/apps/shop/wizard.py`, linked on the landing page)
+  creates a customer in two steps with `SnapWizardView`; it needs a login and `demo.add_customer`.
+
 ## Security controls on display
 
 This project deliberately exercises SnapAdmin's security posture — the same
@@ -293,6 +302,13 @@ already scheduled.
 
 Every claim in this section is checkable rather than aspirational — run
 `python manage.py snapadmin_info --section features` and read the ✓/✗ list.
+
+## Object history
+
+`Customer` and `Order` set `track_history = True`, and `SnapHistoryMiddleware` names the actor.
+`seed_demo` edits one customer, so open Customers → that row → History → **Versions** to see the diff
+and restore it, or call `GET /api/history/demo/Customer/<id>/`. `Order` is tenant-scoped: each tenant
+sees only its own versions.
 
 ## Content-Security-Policy
 

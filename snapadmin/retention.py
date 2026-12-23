@@ -505,6 +505,7 @@ def purge_expired(model: Any, *, now=None, dry_run: bool = False) -> SnapPurgeRe
     # the few legitimately cross-tenant operations (#FUT1b) — it must see
     # every tenant's rows, never only the caller's (there usually is no
     # caller; this runs from a scheduled task with no request in hand).
+    from snapadmin.history import erasing
     from snapadmin.tenancy import _background_context
 
     with _background_context(model, "retention"):
@@ -520,7 +521,7 @@ def purge_expired(model: Any, *, now=None, dry_run: bool = False) -> SnapPurgeRe
             # One bulk ES call below, not one per purged row: the purge
             # already holds every pk, and it needs the return value the
             # per-row receiver cannot give it.
-            with snap_models.suppress_es_delete_receiver():
+            with snap_models.suppress_es_delete_receiver(), erasing():
                 deleted_pks, kept_pks = delete_rows(qs, purging_pks)
             if deleted_pks and not model.delete_pks_from_es(list(deleted_pks)):
                 raise snap_models.SnapPurgeError(
@@ -529,7 +530,8 @@ def purge_expired(model: Any, *, now=None, dry_run: bool = False) -> SnapPurgeRe
                     "data may still be live and searchable via ES."
                 )
         else:
-            deleted_pks, kept_pks = delete_rows(qs, purging_pks)
+            with erasing():
+                deleted_pks, kept_pks = delete_rows(qs, purging_pks)
 
         if kept_pks:
             snap_models.logger.warning(

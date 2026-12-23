@@ -275,6 +275,7 @@
       <li><a href="#advanced-layout">Advanced Layout</a></li>
       <li><a href="#status-badges">Status Badges</a></li>
       <li><a href="#admin-registration">Admin Registration</a></li>
+      <li><a href="#wizard">Step Forms</a></li>
     </ul>
     <div class="section-label">🔌 Use the Data</div>
     <ul>
@@ -298,6 +299,7 @@
       <li><a href="#logging">Structured Logging</a></li>
       <li><a href="#gdpr">GDPR / Data Retention</a></li>
       <li><a href="#gdpr-subject-request">GDPR Subject-Access Requests</a></li>
+      <li><a href="#object-history">Object History</a></li>
       <li><a href="#field-encryption">Field Encryption</a></li>
       <li><a href="#encryption-keys">Encryption Keys &amp; Rotation</a></li>
       <li><a href="#multi-tenancy">Multi-Tenancy</a></li>
@@ -1224,6 +1226,7 @@ class LegacyStockAdmin(PIIMaskingAdminMixin, admin.ModelAdmin):
     <tr><td><code>safe_html</code></td><td>bool</td><td>False</td><td>Trust this field's HTML — stored and rendered verbatim, skipping sanitization entirely. Only for content you fully control</td></tr>
     <tr><td><code>auto_sanitize</code></td><td>bool</td><td>True</td><td>Sanitize a wysiwyg field's HTML when it is written to the database. Set <code>False</code> to store exactly what was submitted (rendering is still sanitized)</td></tr>
     <tr><td><code>autocomplete</code></td><td>bool</td><td>False</td><td>Searchable autocomplete widget (relation fields)</td></tr>
+    <tr><td><code>filter_title</code></td><td>str</td><td>None</td><td>Heading of the field's admin list filter instead of <code>verbose_name</code>; text or lazy text, e.g. <code>filter_title=_("In Stock")</code></td></tr>
   </table>
   </details>
 
@@ -1572,6 +1575,45 @@ register_builtin_admins()</code></pre>
   <code>snapadmin.E032</code>. Delete it, and group form fields with the per-field <code>tab</code> and
   <code>row</code> flags, or pass <code>fieldsets</code> through <code>admin_overrides</code>.</p>
 
+  <h3 id="register-inline">Inlines for a model of another app — <code>register_inline()</code></h3>
+  <p><code>snap_inlines</code> is read once, when the admin is built. An app that wants a box on
+  <em>another</em> app's change form registers the inline from its own <code>admin.py</code>:</p>
+  <pre><code># reviews/admin.py
+from snapadmin.admin import SnapTabularInline, register_inline
+
+class ReviewInline(SnapTabularInline):
+    model = Review                       # has a ForeignKey to shop.Product
+
+register_inline("shop.Product", ReviewInline)   # or register_inline(Product, ReviewInline)</code></pre>
+  <p>The list is read on every request, so the order of the apps does not matter, and registering the
+  same pair twice does nothing. It reaches generated admins and hand-written ones that use
+  <code>SnapSaveMixin</code> (which also stamps the tenant and audits inline rows); the child model's
+  permissions decide who sees the box. <code>snapadmin.E045</code>: the target is not installed, or
+  the inline has no usable foreign key to it. <code>snapadmin.W056</code>: the target has no admin, or
+  one without <code>SnapSaveMixin</code>.</p>
+
+  <h3 id="save-rows">Saving inline rows through your own function — <code>save_rows</code></h3>
+  <p>An inline with a <code>save_rows</code> method saves its rows itself, for example through a domain
+  service, or because its model is unmanaged:</p>
+  <pre><code>class OrderItemInline(SnapTabularInline):
+    model = OrderItem
+
+    def save_rows(self, request, parent, changed, deleted):
+        order_service.replace_items(parent, changed, deleted)</code></pre>
+  <ul>
+    <li><code>changed</code>: unsaved instances, new (<code>instance._state.adding</code>) and edited,
+      already validated, foreign key and tenant set. <code>deleted</code>: the rows ticked for deletion.</li>
+    <li>SnapAdmin saves <strong>nothing</strong>, many-to-many data included; the submitted values of a
+      changed row are <code>instance.snap_form_data</code>.</li>
+    <li>Audit rows are written after the hook returns; give a new row its <code>pk</code> so the entry
+      can name it. The hook is not called when no row changed.</li>
+    <li>A <code>ValidationError</code> rolls back the whole change form, parent included, and shows the
+      message; the entered values are lost. Any other exception propagates. Writes to another database
+      or an outside service are not rolled back.</li>
+    <li>The admin needs <code>SnapSaveMixin</code> (generated admins have it); otherwise the hook is
+      never called, <code>snapadmin.W057</code>.</li>
+  </ul>
+
   <h3 id="admin-extension-surface">Extending the generated admin</h3>
   <p><code>register_admin()</code> builds and registers a <code>ModelAdmin</code> from a model's Snap
   field flags; two of its building blocks are public so a project can extend rather than replace them:</p>
@@ -1596,6 +1638,54 @@ register_builtin_admins()</code></pre>
 
   <!-- ═══════════════════════ GROUP: Use The Data ═══════════════════════ -->
   <!-- ── API REST ──────────────────────────────────────────────────────────── -->
+  <h2 id="wizard">🪜 Step forms for end users</h2>
+  <p><code>SnapWizardView</code> puts several <code>django.forms</code> forms behind one URL, outside the
+  admin and the API. It needs no extra dependency; <a href="https://django-formtools.readthedocs.io/">django-formtools</a>
+  is the bigger alternative (file uploads, pluggable storage).</p>
+  <pre><code># views.py
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.shortcuts import redirect
+from snapadmin.wizard import SnapWizardView, WizardStep
+
+class SignupWizard(LoginRequiredMixin, SnapWizardView):
+    steps = [
+        WizardStep("name", NameForm, "Your name"),
+        WizardStep("company", CompanyForm),
+        WizardStep("contact", ContactForm),
+    ]
+
+    def include_step(self, step, data):          # data: cleaned data of earlier steps
+        return step.name != "company" or data.get("name", {}).get("is_company", False)
+
+    def done(self, request, forms):              # {step name: valid form}
+        create_account(**forms["name"].cleaned_data, **forms["contact"].cleaned_data)
+        return redirect("welcome")
+
+# urls.py
+path("signup/", SignupWizard.as_view(), name="signup")</code></pre>
+  <table>
+    <tr><th>Attribute / method</th><th>Default</th><th>Meaning</th></tr>
+    <tr><td><code>steps</code></td><td><code>()</code></td><td><code>WizardStep(name, form_class, title="")</code>, unique names</td></tr>
+    <tr><td><code>template_name</code></td><td><code>"snapadmin/wizard/step.html"</code></td><td>A standalone page (extends nothing, no inline script or style); override it for your layout</td></tr>
+    <tr><td><code>max_age</code></td><td><code>3600</code></td><td>Seconds the values live; <code>None</code> for the session lifetime</td></tr>
+    <tr><td><code>include_step(step, data)</code></td><td><code>True</code></td><td>Conditional steps</td></tr>
+    <tr><td><code>get_form_kwargs(step, data)</code></td><td><code>{}</code></td><td>Extra form arguments</td></tr>
+    <tr><td><code>get_context_data(**kwargs)</code></td><td></td><td>Add to the template context</td></tr>
+    <tr><td><code>done(request, forms)</code></td><td>required</td><td>A <code>ValidationError</code> keeps the values and shows the message on the last step</td></tr>
+  </table>
+  <p><code>?step=name</code> shows a step; a step that is unknown or not yet reachable redirects to the
+  first incomplete one. Every step is validated again before <code>done()</code>. Forms with file fields,
+  no steps or duplicate names raise <code>ImproperlyConfigured</code>. CSRF is checked and responses are
+  <code>Cache-Control: no-store</code>. The values are removed before <code>done()</code> runs, so a second
+  submit of a multi-step wizard starts over; two requests arriving at the same moment can both run it, so
+  keep a database constraint where that matters. <code>done()</code> is not wrapped in a transaction.</p>
+  <p><strong>Personal data:</strong> the submitted strings (never cleaned data) stay in the session store
+  until the wizard ends or expires, and are dropped when another user or tenant continues it. With cookie
+  sessions the visitor can read them, and can replay an old cookie. Expired sessions remain until
+  <code>clearsessions</code>.</p>
+  <p>Login and rate limits are your choice: add <code>LoginRequiredMixin</code> as above, and see
+  <code>snapadmin.limits</code> for <a href="#login-guard">limiting attempts</a>.</p>
+
   <h2 id="api-rest">🌐 REST API</h2>
   <p>CRUD endpoints are generated automatically for all managed models.</p>
   <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/models/schema/</span><span class="endpoint-desc">List all available endpoints</span></div>
@@ -4350,11 +4440,12 @@ AuditLog.purge_expired(dry_run=True)  # count what *would* be deleted, delete no
     <tr><th>Table</th><th>Setting</th><th>What removes it</th><th>Recommended schedule</th></tr>
     <tr><td>Any <code>SnapModel</code>'s rows (+ <code>data_retention_files</code>)</td><td><code>data_retention_days</code> / <code>data_retention_field</code> / <code>data_retention_date_field</code> / <code>data_retention_files</code> (per model)</td><td><code>snapadmin.purge_expired_data</code></td><td>Daily</td></tr>
     <tr><td><code>SnapadminAuditLog</code></td><td><code>SNAPADMIN_AUDIT_RETENTION_DAYS</code> (default 365)</td><td><code>snapadmin.purge_expired_data</code> (or <code>snapadmin_audit_export --purge</code> for a SIEM-export-then-prune pass)</td><td>Daily</td></tr>
+    <tr><td><code>SnapObjectVersion</code> (<a href="#object-history">object history</a>)</td><td><code>SNAPADMIN_HISTORY_RETENTION_DAYS</code> (default 365), <code>history_retention_days</code> per model</td><td><code>snapadmin.purge_expired_data</code></td><td>Daily</td></tr>
     <tr><td><code>ErrorEvent</code></td><td><code>SNAPADMIN_ERROR_RETENTION_DAYS</code> (default 30)</td><td><code>snapadmin.send_error_digest</code> (purges as a side effect of sending the digest)</td><td>Daily (with the digest)</td></tr>
     <tr><td><code>SnapExportJob</code> / <code>SnapReindexJob</code> + their files</td><td><code>SNAPADMIN_EXPORT_RETENTION_DAYS</code> (default off — opt in)</td><td><code>snapadmin.purge_expired_data</code></td><td>Daily, once opted in</td></tr>
     <tr><td>Expired <code>APIToken</code> rows</td><td><code>APIToken.expiration_date</code> (per token; an expired token stops authenticating immediately either way)</td><td><code>snapadmin.purge_expired_tokens</code></td><td>Daily</td></tr>
   </table>
-  <p style="font-size: 13px; color: var(--muted);">All five rows above run from the beat schedule in
+  <p style="font-size: 13px; color: var(--muted);">All six rows above run from the beat schedule in
   <a href="#celery">Celery &amp; Periodic Tasks</a> — the demo project's own
   <code>CELERY_BEAT_SCHEDULE</code> schedules every one of them.</p>
 
@@ -4466,6 +4557,11 @@ Nothing was deleted. Resolve the blocking rows manually (delete or reassign them
     is even asked.
   </div>
 
+  <p id="subject-history"><strong>Object history.</strong> <code>delete</code> also removes every version of any
+  object that carried the identifier, including rows deleted earlier and earlier values of a changed
+  identifier; the dry run prints the count. <code>export</code> adds <code>sar_history_….json</code> and
+  refuses when the operator may not read a stored column. See <a href="#object-history">Object History</a>.</p>
+
   <p id="subject-request-es-failure"><strong>When Elasticsearch fails.</strong> For an
   <code>ES_ONLY</code> model that cannot be read or erased, the command finishes the other models,
   names the failed one, records it in the audit entry (<code>models_failed</code>; an export lists it
@@ -4483,6 +4579,82 @@ Nothing was deleted. Resolve the blocking rows manually (delete or reassign them
     <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
     <tr><td><code>snapadmin.E011</code></td><td>Error</td><td>A registered model never declares <code>subject_path</code> at all (not even <code>None</code>).</td></tr>
     <tr><td><code>snapadmin.E012</code></td><td>Error</td><td>A declared <code>subject_path</code> is malformed: <code>is_data_subject=True</code> with no/mismatched <code>subject_identifier</code>, over 3 relation hops, unresolvable via this model's own forward relations, or a multi-hop path on an <code>ES_ONLY</code> model.</td></tr>
+  </table>
+
+  <!-- ── Object history ───────────────────────────────────────────────────── -->
+  <h2 id="object-history">🕓 Object History</h2>
+  <p>Opt a model in and SnapAdmin stores a snapshot of a row after every change, shows the field-level
+  diffs, and restores an earlier version — an existing row or a deleted one.</p>
+<pre><code>class Customer(SnapModel):
+    track_history = True
+    history_retention_days = 90          # default: SNAPADMIN_HISTORY_RETENTION_DAYS (365)
+    history_exclude_fields = ["notes"]   # never stored
+
+# A plain model: @snap_model(track_history=True, subject_path=None)
+
+MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; after authentication</code></pre>
+  <p>Run <code>migrate</code>. <strong>Never stored:</strong> encrypted fields, their blind indexes, a user model's
+  <code>password</code>, generated fields and <code>history_exclude_fields</code>. Masked and read-guarded values are stored and filtered on
+  every read, like the audit trail. Many-to-many relations are not versioned. One save costs two
+  <code>SELECT</code>s and one <code>INSERT</code>; a save that changes nothing stores nothing; a failure to
+  record is logged and never breaks the save.</p>
+  <table>
+    <tr><th>Recorded</th><th>Not recorded — call <code>snapadmin.history.record_versions(rows)</code></th></tr>
+    <tr><td><code>save()</code>, admin and inlines, REST, <code>snapadmin_import</code>, <code>Model.delete()</code>,
+    <code>QuerySet.delete()</code>, Django cascades</td><td><code>QuerySet.update()</code>, <code>bulk_create</code>,
+    <code>bulk_update</code>, ETL bulk upserts, <code>loaddata</code>, raw SQL, database cascades,
+    <code>SET_NULL</code> updates, many-to-many changes, a multi-table parent saved through its child</td></tr>
+  </table>
+  <p>With several databases the history is not atomic with the row. In code:
+  <code>versions_for(model, pk)</code> (scoped to the bound tenant), <code>version_changes(version, user)</code>,
+  <code>visible_snapshot(version, user)</code>, <code>restore_version(version, user=user)</code>, and
+  <code>with acting_as(user):</code> to name the actor in a background job.</p>
+  <h3 id="history-restore">Restore rules</h3>
+  <ul>
+    <li>The tenant of an existing row never changes; a row of another tenant is "not found".</li>
+    <li>With a user, a field that user may not read, write or see unmasked is left as it is and listed in
+    <code>skipped</code>. Over REST, <code>api_exclude_fields</code> and <code>api_write_fields</code> apply too.
+    Without a user (trusted code) there are no field limits.</li>
+    <li>An existing row keeps its <code>editable=False</code>, <code>updatable=False</code> and
+    <code>auto_now</code> columns.</li>
+    <li>A deleted row is re-created under the same key with its original <code>auto_now_add</code> dates, so it
+    gets no new retention period. It is refused when a stored value may not be set by this user, or a required
+    field is not stored (an encrypted one, for example).</li>
+    <li>A file that is gone from storage is skipped; model validation runs, so conflicts and missing related
+    rows are errors.</li>
+  </ul>
+  <h3 id="history-surfaces">Admin and REST</h3>
+  <p>The generated admin's history page of a tracked model links to <strong>Versions</strong>: view permission
+  reads, change permission restores (add permission too for a deleted object), so
+  <code>admin_read_only</code> applies. The page shows every stored field the user may read, also one the
+  form leaves out: list what nobody should see there in <code>history_exclude_fields</code>. When an admin
+  narrows rows with its own <code>get_queryset()</code>, only superusers see the versions of deleted objects,
+  since that rule cannot be applied to a row that is gone. Over REST the tenant and the model permissions
+  decide.</p>
+  <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/history/&lt;app&gt;/&lt;model&gt;/&lt;id&gt;/?limit=50&amp;offset=0</span><span class="endpoint-desc">Versions, newest first (limit ≤ 200)</span></div>
+  <div class="endpoint-row"><span class="method post">POST</span><span class="endpoint-path">/api/history/&lt;app&gt;/&lt;model&gt;/&lt;id&gt;/&lt;version&gt;/restore/</span><span class="endpoint-desc">Restore one version</span></div>
+  <p>Reading needs <code>view</code> on the model, restoring <code>change</code> (and <code>add</code> for a deleted
+  row) plus the model's method policy. <code>actor</code> is shown only to holders of
+  <code>snapadmin.view_snapobjectversion</code>.</p>
+  <h3 id="history-retention">Retention and erasure</h3>
+  <ul>
+    <li><code>snapadmin.purge_expired_data</code> deletes versions older than the model's window, never longer
+    than a positive <code>data_retention_days</code>. <code>0</code> or negative
+    <code>SNAPADMIN_HISTORY_RETENTION_DAYS</code> means no purge. A per-row
+    <code>data_retention_date_field</code> is not considered for rows already deleted.</li>
+    <li>A row removed by the retention purge or a subject erasure loses its versions.</li>
+    <li>A subject request erases and exports history, including rows deleted earlier (see
+    <a href="#gdpr-subject-request">Subject-access requests</a>). The subject is stored as an unkeyed SHA-256
+    of the identifier: pseudonymous data, not anonymous.</li>
+    <li>After encrypting or excluding a field, remove its old values:
+    <code>manage.py snapadmin_redact_history --versions --before YYYY-MM-DD --confirm</code> (a dry run without
+    <code>--confirm</code>).</li>
+  </ul>
+  <table>
+    <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
+    <tr><td><code>snapadmin.E043</code></td><td>Error</td><td><code>track_history</code> on an <code>ES_ONLY</code> model, an unknown name in <code>history_exclude_fields</code>, or an invalid value (nothing is recorded)</td></tr>
+    <tr><td><code>snapadmin.W058</code></td><td>Warning</td><td>A tracked model without <code>SnapHistoryMiddleware</code></td></tr>
+    <tr><td><code>snapadmin.W059</code></td><td>Warning</td><td>A tracked model's <code>subject_path</code> crosses a to-many relation</td></tr>
   </table>
 
   <!-- ── Field encryption ─────────────────────────────────────────────────── -->
@@ -5066,7 +5238,8 @@ class UserAdmin(PIIMaskingAdminMixin, BaseUserAdmin):
   <p id="masking-inlines"><strong>Hand-written inlines.</strong> An inline of a model with masked or
   read-guarded fields needs <code>SnapGuardedInlineMixin</code> as its first base, or derive from
   <code>SnapTabularInline</code> / <code>SnapStackedInline</code>; <code>snapadmin.W045</code> reports the
-  rest. Inlines returned only by a dynamic <code>get_inlines()</code> are not seen by the check.</p>
+  rest, those added with <a href="#register-inline"><code>register_inline()</code></a> included. Inlines
+  returned only by a dynamic <code>get_inlines()</code> are not seen by the check.</p>
   <pre><code>from django.contrib import admin
 from snapadmin.admin import SnapGuardedInlineMixin
 
@@ -5112,6 +5285,7 @@ SNAPADMIN_MASKING_RULES = {
   <p>Masking says <em>how</em> an already-visible field is displayed; <code>api_field_permissions</code>
   says <em>whether it is visible or writable at all</em> — a different, orthogonal question. Declare a
   Django permission per field, per side:</p>
+  <p>The <a href="#object-history">object history</a> applies the same guards on read and on restore.</p>
   <pre><code>class Employee(SnapModel):
     salary = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2)
 
@@ -5342,6 +5516,10 @@ class BigModel(snap_models.SnapModel):
   worker's local disk, so <code>download/</code> works even when the web process and the worker don't
   share a filesystem; left unset it defaults to local <code>FileSystemStorage</code>, unchanged from
   before.</p>
+  <p id="job-eta"><strong>ETA.</strong> <code>eta_seconds</code> and <code>eta_at</code> (the expected finish
+  time) come from the rate of the last 30 progress reports, so a stalled job's ETA grows and a resumed job
+  does not count the downtime. Both are <code>null</code> until three samples exist. Export, reindex and
+  import jobs behave the same.</p>
   <div class="endpoint-row"><span class="method post">POST</span><span class="endpoint-path">/api/exports/</span><span class="endpoint-desc">Start an export → job id + status</span></div>
   <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/exports/&lt;id&gt;/</span><span class="endpoint-desc">Poll status, rows processed/total, %, ETA</span></div>
   <div class="endpoint-row"><span class="method post">POST</span><span class="endpoint-path">/api/exports/&lt;id&gt;/cancel/</span><span class="endpoint-desc">Cancel between chunks</span></div>
@@ -5349,7 +5527,7 @@ class BigModel(snap_models.SnapModel):
   <pre><code>curl -H "Authorization: Token $TOKEN" -H "Content-Type: application/json" \
      -d '{"app_label": "demo", "model": "Product", "export_format": "csv"}' \
      http://localhost:8000/api/exports/
-# → {"id": "…", "status": "pending", "progress_percent": 0, "eta_seconds": null, …}
+# → {"id": "…", "status": "pending", "progress_percent": 0, "eta_seconds": null, "eta_at": null, …}
 
 # Same job as a spreadsheet — needs pip install django-snapadmin[xlsx]
 curl -H "Authorization: Token $TOKEN" -H "Content-Type: application/json" \
@@ -6045,6 +6223,7 @@ SNAPADMIN_PROFILE = "admin"  # "admin" | "api" | "full" (default: unset — no p
     <tr><td><code>SNAPADMIN_ENCRYPTION_KEY_FILE</code></td><td>—</td><td>Path to a mounted secret holding the same content</td></tr>
     <tr><td><code>SNAPADMIN_AUDIT_LOG_ENABLED</code></td><td><code>True</code></td><td>Record admin create/update/delete as an immutable audit trail</td></tr>
     <tr><td><code>SNAPADMIN_AUDIT_RETENTION_DAYS</code></td><td><code>365</code></td><td>Retention window for <code>snapadmin_audit_export --purge</code></td></tr>
+    <tr><td><code>SNAPADMIN_HISTORY_RETENTION_DAYS</code></td><td><code>365</code></td><td>Days a version of a <code>track_history</code> model is kept; <code>0</code> or negative disables the purge (<a href="#object-history">Object History</a>)</td></tr>
     <tr><td><code>SNAPADMIN_PURGE_EXTERNAL</code></td><td><code>False</code></td><td>Declare that an external scheduler (cron, a Kubernetes CronJob) runs <code>snapadmin_purge_expired_data</code>, so <code>snapadmin.W012</code> stops asking for a Celery Beat entry (see <a href="#retention-w012">GDPR Data Retention</a>)</td></tr>
     <tr><td><code>SNAPADMIN_ESTIMATED_COUNT</code></td><td><code>True</code></td><td>Use PostgreSQL's fast row estimate for huge, unfiltered changelists</td></tr>
     <tr><td><code>SNAPADMIN_ESTIMATED_COUNT_THRESHOLD</code></td><td><code>100000</code></td><td>Only estimate the count above this many rows</td></tr>
@@ -7379,7 +7558,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
     no JavaScript. It states what SnapAdmin is, carries the three-step quickstart, lists the facts an
     assistant should not have to infer — snap-only field kwargs add no migration, import paths are the
     public contract, the Unfold theme is optional, misconfiguration surfaces as
-    <code>snapadmin.W001</code>–<code>W046</code>, <code>snapadmin.E001</code>–<code>E038</code> and
+    <code>snapadmin.W001</code>–<code>W057</code>, <code>snapadmin.E001</code>–<code>E045</code> and
     <code>snapadmin.I001</code>–<code>I003</code> —
     and then links every section of this page with a
     line describing what it covers.

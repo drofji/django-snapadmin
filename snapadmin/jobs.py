@@ -15,6 +15,7 @@ file that ``snapadmin.models`` imports at module level.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 
 from django.apps import apps
 from django.conf import settings
@@ -90,12 +91,42 @@ class SnapJobBase(models.Model):
         ),
     )
 
+    # [[epoch_seconds, processed_rows], …], newest last: the window the ETA is
+    # computed from. Written by save() below, so no runner has to know about it.
+    progress_samples = models.JSONField(
+        default=list, blank=True, editable=False, verbose_name=_("Progress Samples")
+    )
+
+    #: How many samples the ETA window keeps, how many it needs, and the minimum
+    #: seconds between two kept samples (faster chunks are merged).
+    eta_window_samples: int = 30
+    eta_min_samples: int = 3
+    eta_sample_interval: float = 1.0
+
     class Meta:
         abstract = True
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
         return f"{self.job_label} {self.app_label}.{self.model} [{self.status}] {self.processed_rows}/{self.total_rows}"
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and {"started_at", "processed_rows"} & set(update_fields):
+            self._sample_progress(restart="started_at" in update_fields)
+            kwargs["update_fields"] = list(dict.fromkeys([*update_fields, "progress_samples"]))
+        super().save(*args, **kwargs)
+
+    def _sample_progress(self, *, restart: bool) -> None:
+        sample = [timezone.now().timestamp(), self.processed_rows]
+        samples = list(self.progress_samples or [])
+        # A new attempt, or a counter that went back: earlier time says nothing.
+        if restart or (samples and sample[1] < samples[-1][1]):
+            samples = []
+        elif len(samples) > 1 and samples[-1][0] - samples[-2][0] < self.eta_sample_interval:
+            samples.pop()
+        samples.append(sample)
+        self.progress_samples = samples[-self.eta_window_samples :]
 
     def target_model(self):
         """Resolve the model this job targets (raises LookupError if unknown)."""
@@ -113,16 +144,40 @@ class SnapJobBase(models.Model):
 
     @property
     def eta_seconds(self):
-        """Estimated seconds remaining, or ``None`` when not computable yet."""
+        """Estimated seconds remaining, or ``None`` when not computable yet.
+
+        The rate is taken over the recent :attr:`progress_samples` up to now, so a
+        stalled job's ETA grows. A job without samples (an older row, or code that
+        writes the counters itself) uses the average since ``started_at``.
+        """
         if self.status == self.Status.COMPLETED:
             return 0
-        if self.status != self.Status.PROCESSING or not self.started_at or not self.processed_rows:
+        if self.status != self.Status.PROCESSING:
             return None
-        elapsed = (timezone.now() - self.started_at).total_seconds()
-        rate = self.processed_rows / elapsed if elapsed > 0 else 0
+        now = timezone.now()
+        samples = self.progress_samples
+        if samples:
+            if len(samples) < self.eta_min_samples:
+                return None
+            elapsed = now.timestamp() - samples[0][0]
+            done = samples[-1][1] - samples[0][1]
+        elif self.started_at and self.processed_rows:
+            elapsed = (now - self.started_at).total_seconds()
+            done = self.processed_rows
+        else:
+            return None
+        rate = done / elapsed if elapsed > 0 else 0
         if rate <= 0:
             return None
         return round(max(0, self.total_rows - self.processed_rows) / rate)
+
+    @property
+    def eta_at(self) -> datetime | None:
+        """When the job is expected to finish; its finish time once completed."""
+        if self.status == self.Status.COMPLETED:
+            return self.finished_at
+        seconds = self.eta_seconds
+        return None if seconds is None else timezone.now() + timedelta(seconds=seconds)
 
 
 class SnapExportJob(SnapJobBase):

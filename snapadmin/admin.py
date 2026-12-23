@@ -15,8 +15,10 @@ classes those build on.
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.options import InlineModelAdmin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
+from django.db import models
 from django.db.models import Case, Q, Value, When
 from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
@@ -26,7 +28,7 @@ from django.utils.safestring import mark_safe
 from django.utils.text import smart_split, unescape_string_literal
 from django.utils.translation import gettext_lazy as _
 
-from snapadmin import audit
+from snapadmin import audit, registry
 from snapadmin.masking import _HiddenFieldsAdminMixin
 from snapadmin.models import APIToken, ErrorEvent, SnapadminAuditLog
 from snapadmin.tenancy import resolve_token_tenant
@@ -92,6 +94,35 @@ class SnapStackedInline(SnapGuardedInlineMixin, StackedInline):
     """
 
     extra = 1
+
+
+def register_inline(target: type[models.Model] | str, inline: type) -> type:
+    """Add ``inline`` to the admin of a model that belongs to another app.
+
+    ``target`` is a model class or ``"app_label.Model"``. Call it in the child
+    app's ``admin.py``; the order of the apps does not matter, because the list
+    is read on every request. It reaches the generated admins and hand-written
+    ones using ``SnapSaveMixin`` (``snapadmin.W056`` reports the others)::
+
+        register_inline("shop.Product", ReviewInline)
+
+    Returns ``inline``. Registering the same pair twice is a no-op.
+    """
+    if isinstance(target, str):
+        app_label, _dot, model_name = target.partition(".")
+        if not (app_label and model_name) or "." in model_name:
+            raise TypeError(f'register_inline(): {target!r} is not "app_label.Model".')
+        label = target
+    elif isinstance(target, type) and issubclass(target, models.Model):
+        label = target._meta.label_lower
+    else:
+        raise TypeError(
+            f'register_inline(): the target is a model class or "app_label.Model", not {target!r}.'
+        )
+    if not (isinstance(inline, type) and issubclass(inline, InlineModelAdmin)):
+        raise TypeError(f"register_inline(): {inline!r} is not an inline class.")
+    registry.add_inline(label, inline)
+    return inline
 
 
 class _APITokenAdminForm(forms.ModelForm):

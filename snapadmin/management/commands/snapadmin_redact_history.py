@@ -16,6 +16,10 @@ Usage::
     python manage.py snapadmin_redact_history --app auth --model user --object-repr \\
         --before 2026-12-01 --confirm
 
+``--versions`` works on the object history instead (``snapadmin.history``): it
+removes from stored snapshots the values of fields that are now encrypted or in
+``history_exclude_fields``, with the same ``--app/--model/--before/--confirm``.
+
 This cannot be undone: take a database backup first. Backups made earlier still
 hold the values.
 """
@@ -116,6 +120,11 @@ class Command(BaseCommand):
             help="Also replace the rows' object labels, including those inside JSON messages",
         )
         parser.add_argument(
+            "--versions",
+            action="store_true",
+            help="Redact the object history: drop fields now encrypted or excluded",
+        )
+        parser.add_argument(
             "--confirm", action="store_true", help="Write the changes (cannot be undone)"
         )
 
@@ -125,6 +134,9 @@ class Command(BaseCommand):
             raise CommandError("--batch-size must be at least 1")
         if confirm and not options["before"]:
             raise CommandError("--confirm needs --before YYYY-MM-DD: newer rows are already masked")
+        if options["versions"]:
+            self._redact_versions(options)
+            return
         rows = LogEntry.objects.all()
         if options["before"]:
             rows = rows.filter(action_time__lt=self._midnight(options["before"]))
@@ -163,6 +175,47 @@ class Command(BaseCommand):
                 "add --object-repr to replace them."
             )
         if not confirm:
+            self.stdout.write("Dry run: nothing was written.")
+        elif counts:
+            self._record(counts)
+
+    def _redact_versions(self, options) -> None:
+        from django.apps import apps
+
+        from snapadmin.history import SnapObjectVersion, redactable_names
+
+        rows = SnapObjectVersion.objects.order_by("pk")
+        if options["before"]:
+            rows = rows.filter(timestamp__lt=self._midnight(options["before"]))
+        if options["app"]:
+            rows = rows.filter(app_label=options["app"].lower())
+        if options["model"]:
+            rows = rows.filter(model=options["model"].lower())
+        counts: dict[str, int] = {}
+        for app_label, model_name in set(rows.values_list("app_label", "model").order_by()):
+            try:
+                model = apps.get_model(app_label, model_name)
+            except LookupError:
+                continue
+            names = redactable_names(model)
+            own = rows.filter(app_label=app_label, model=model_name)
+            last, total = 0, 0
+            while batch := list(own.filter(pk__gt=last)[: options["batch_size"]]):
+                last = batch[-1].pk
+                changed = [v for v in batch if names & set(v.snapshot)]
+                for version in changed:
+                    version.snapshot = {k: v for k, v in version.snapshot.items() if k not in names}
+                    version.changed_fields = [f for f in version.changed_fields if f not in names]
+                if changed and options["confirm"]:
+                    SnapObjectVersion.objects.bulk_update(changed, ["snapshot", "changed_fields"])
+                total += len(changed)
+            if total:
+                counts[model._meta.label] = total
+        verb = "redacted" if options["confirm"] else "would be redacted"
+        for label, count in sorted(counts.items()):
+            self.stdout.write(f"{label}: {count}")
+        self.stdout.write(f"{sum(counts.values())} version(s) {verb}.")
+        if not options["confirm"]:
             self.stdout.write("Dry run: nothing was written.")
         elif counts:
             self._record(counts)

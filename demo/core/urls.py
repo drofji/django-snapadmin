@@ -5,6 +5,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from snapadmin.views import DashboardView
 from demo.apps.shop.views import RootView, product_search, trigger_error
+from demo.apps.shop.wizard import CustomerWizard
 
 urlpatterns = [
     # Root: the polished system dashboard for staff (or anyone, if
@@ -18,6 +19,7 @@ urlpatterns = [
     # i18n: set_language view backing the SnapAdmin language switcher.
     path('i18n/', include('django.conf.urls.i18n')),
     path('api/', include('snapadmin.urls')),
+    path('demo/customer-wizard/', CustomerWizard.as_view(), name='customer-wizard'),
     path('demo/search/', product_search, name='product-search'),
     path('demo/error/', trigger_error, name='trigger-error'),
     path("ckeditor5/", include('django_ckeditor_5.urls'), name="ck_editor_5_upload_file"),

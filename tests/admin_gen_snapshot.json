@@ -324,6 +324,7 @@
   "mro": [
    "CustomerAdmin",
    "CustomerGeneratedAdminBase",
+   "SnapHistoryAdminMixin",
    "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",
@@ -697,6 +698,7 @@
   "mro": [
    "OrderAdmin",
    "OrderGeneratedAdminBase",
+   "SnapHistoryAdminMixin",
    "SnapExportActionsMixin",
    "PIIMaskingAdminMixin",
    "_HiddenFieldsAdminMixin",

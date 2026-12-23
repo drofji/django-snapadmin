@@ -85,6 +85,7 @@ if REST_API_ENABLED:
         )
         from snapadmin.api.exports import ExportJobViewSet
         from snapadmin.api.health import HealthCheckView
+        from snapadmin.api.history import ObjectHistoryViewSet
         from snapadmin.api.offline import OfflineModelsView, OfflineModelDataView
         from snapadmin.api.reindex import ESReindexView
     except ImportError as exc:
@@ -115,6 +116,17 @@ if REST_API_ENABLED:
             path("permissions/", PermissionListView.as_view(), name="permission-list"),
         ]
     urlpatterns += [
+        # Object history of models with track_history (snapadmin.history)
+        path(
+            "history/<str:app_label>/<str:model_name>/<str:object_id>/",
+            ObjectHistoryViewSet.as_view({"get": "list"}),
+            name="object-history",
+        ),
+        path(
+            "history/<str:app_label>/<str:model_name>/<str:object_id>/<int:version_id>/restore/",
+            ObjectHistoryViewSet.as_view({"post": "restore"}),
+            name="object-history-restore",
+        ),
         # Health check
         path("health/", HealthCheckView.as_view(), name="api-health"),
         # Admin-only bulk ES reindex (opt-in via SNAPADMIN_REINDEX_API_ENABLED).

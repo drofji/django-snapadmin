@@ -153,6 +153,7 @@ class Command(BaseCommand):
             search_logs = self._seed_search_logs(count)
             orders      = self._seed_orders(customers, products, count)
             audit_logs  = self._seed_audit_logs(count)
+            self._seed_history()
             stock       = self._seed_stock_levels(products)
             admin       = self._ensure_superuser()
             token       = self._ensure_api_token(admin) if admin else None
@@ -184,6 +185,17 @@ class Command(BaseCommand):
             self._index_to_elasticsearch(products)
 
     # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _seed_history(self):
+        """One edited customer, so the history pages have something to show."""
+        from snapadmin.history import record_versions, versions_for
+
+        customer = Customer.objects.order_by("pk").first()
+        if customer is None or versions_for(Customer, customer.pk).exists():
+            return
+        record_versions([customer])  # bulk_create sent no signals: the baseline
+        customer.active = not customer.active
+        customer.save(update_fields=["active"])
 
     def _flush(self):
         """Delete all demo data."""

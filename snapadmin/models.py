@@ -3,6 +3,7 @@ snapadmin/models.py
 Core module for SnapAdmin — an auto-registration layer on top of Django's built-in admin with Unfold integration.
 """
 
+import copy
 import hashlib
 import secrets
 import string
@@ -41,6 +42,7 @@ from django.conf import settings
 # still reach them at snapadmin.models.<name>.
 
 from snapadmin import fields as snapfields
+from snapadmin import registry
 from snapadmin import retention
 from snapadmin import admin_gen
 from snapadmin.admin_gen import AdminGenMixin
@@ -70,6 +72,7 @@ from snapadmin.es.references import connect_es_reference_receivers
 # Re-exported: callers import these from snapadmin.models (a public path).
 from snapadmin.fields import DjangoFieldAttributeEnum as DjangoFieldAttributeEnum
 from snapadmin.fields import SnapField as SnapField
+from snapadmin.history import SnapObjectVersion as SnapObjectVersion
 from snapadmin.jobs import SnapExportJob as SnapExportJob
 from snapadmin.jobs import SnapImportJob as SnapImportJob
 from snapadmin.jobs import SnapJobBase as SnapJobBase
@@ -700,6 +703,14 @@ class PIIMaskingAdminMixin(_HiddenFieldsAdminMixin):
         ]
 
 
+class _SaveRowsRejected(Exception):
+    """An inline's ``save_rows`` refused the rows: undo the whole change form."""
+
+    def __init__(self, error: ValidationError):
+        super().__init__(error)
+        self.error = error
+
+
 class SnapSaveMixin:
     """``ModelAdmin`` mixin that writes an audit-trail entry on every admin save.
 
@@ -710,9 +721,33 @@ class SnapSaveMixin:
             ...
 
     A create records the initial field values; an edit records only what changed.
+
+    It also adds the inlines of :func:`snapadmin.admin.register_inline`, and lets
+    an inline save its rows itself with a ``save_rows(request, parent, changed,
+    deleted)`` method.
     """
 
+    def get_inlines(self, request, obj):
+        declared = super().get_inlines(request, obj)
+        extra = [i for i in registry.extra_inlines(self.model) if i not in declared]
+        return [*declared, *extra] if extra else declared
+
+    def get_formsets_with_inlines(self, request, obj=None):
+        for formset, inline in super().get_formsets_with_inlines(request, obj):
+            # save_formset() gets the formset only; this is how it finds the hook.
+            formset._snap_inline = inline
+            yield formset, inline
+
     def changeform_view(self, request, *args, **kwargs):
+        try:
+            return self._changeform_view_guarded(request, *args, **kwargs)
+        except _SaveRowsRejected as rejected:
+            # Raised through Django's transaction, so the parent is rolled back too.
+            for message in rejected.error.messages:
+                self.message_user(request, message, messages.ERROR)
+            return HttpResponseRedirect(request.get_full_path())
+
+    def _changeform_view_guarded(self, request, *args, **kwargs):
         view = super().changeform_view
         # The one view whose POST also writes the inlines' rows.
         inlines = [*self.inlines, *self.get_inlines(request, None)]
@@ -972,18 +1007,35 @@ class SnapSaveMixin:
 
         instances = formset.save(commit=False)
         forms_by_instance = {id(inline_form.instance): inline_form for inline_form in formset.forms}
-
-        for deleted in formset.deleted_objects:
-            audit.record_audit(request, audit.DELETE, deleted, None)
-            deleted.delete()
+        save_rows = getattr(getattr(formset, "_snap_inline", None), "save_rows", None)
 
         created = []
-        for instance in instances:
-            if instance._state.adding:
-                self._stamp_tenant(instance)
-                created.append(instance)
-            instance.save()
-        formset.save_m2m()
+        if save_rows is None:
+            for deleted in formset.deleted_objects:
+                audit.record_audit(request, audit.DELETE, deleted, None)
+                deleted.delete()
+
+            for instance in instances:
+                if instance._state.adding:
+                    self._stamp_tenant(instance)
+                    created.append(instance)
+                instance.save()
+            formset.save_m2m()
+        elif instances or formset.deleted_objects:
+            for instance in instances:
+                # A hook gets instances only; many-to-many values live on the form.
+                instance.snap_form_data = forms_by_instance[id(instance)].cleaned_data
+                if instance._state.adding:
+                    self._stamp_tenant(instance)
+                    created.append(instance)
+            # delete() clears the key, and the audit row is written afterwards.
+            doomed = [copy.copy(deleted) for deleted in formset.deleted_objects]
+            try:
+                save_rows(request, formset.instance, instances, list(formset.deleted_objects))
+            except ValidationError as exc:
+                raise _SaveRowsRejected(exc) from exc
+            for deleted in doomed:
+                audit.record_audit(request, audit.DELETE, deleted, None)
 
         for instance in created:
             inline_form = forms_by_instance.get(id(instance))
@@ -1234,6 +1286,13 @@ class SnapModel(AdminGenMixin, EsMirrorMixin):
     # and the shared-file skip rule documented there. None (the default) purges
     # rows only, exactly today's behaviour.
     data_retention_files: list[str] | None = None
+
+    # Object history (snapadmin.history): a snapshot after every change, with
+    # restore. history_retention_days None uses SNAPADMIN_HISTORY_RETENTION_DAYS;
+    # encrypted fields and history_exclude_fields are never stored.
+    track_history: bool = False
+    history_retention_days: int | None = None
+    history_exclude_fields: Sequence[str] = ()
 
     # Multi-tenancy (#FUT1). Set tenant_scoped = True and add a tenant column
     # (snapadmin.tenancy.tenant_field()) to opt this model into row-level
@@ -1643,6 +1702,9 @@ def snap_model(
     data_retention_field: str = _UNSET,
     data_retention_files: Sequence[str] | None = _UNSET,
     data_retention_date_field: str | None = _UNSET,
+    track_history: bool = _UNSET,
+    history_retention_days: int | None = _UNSET,
+    history_exclude_fields: Sequence[str] = _UNSET,
     admin_enabled: bool = _UNSET,
     admin_read_only: bool | Collection[str] = _UNSET,
     admin_list_display_pk: bool | None = _UNSET,
@@ -1800,8 +1862,12 @@ def snap_model(
         ``css_admin_files``, ``compressed_fields``, ``warn_unsaved_form``,
         ``list_filter_submit``, ``list_per_page``, ``list_max_show_all``,
         ``show_full_result_count``.
+    **Object history** (:mod:`snapadmin.history`): ``track_history=True`` stores a
+    snapshot after every change; ``history_retention_days`` (default: the setting
+    ``SNAPADMIN_HISTORY_RETENTION_DAYS``) and ``history_exclude_fields`` tune it.
+
     :raises TypeError: if applied to anything that is not a ``models.Model``
-        subclass, or a retention or admin keyword has the wrong type.
+        subclass, or a retention, history or admin keyword has the wrong type.
     :raises ValueError: if ``data_retention_days`` is negative.
     """
     retention_given: dict[str, Any] = {
@@ -1833,7 +1899,29 @@ def snap_model(
         "is_data_subject": is_data_subject,
         "subject_identifier": subject_identifier,
         "shard_key": shard_key,
+        "track_history": track_history,
+        "history_retention_days": history_retention_days,
+        "history_exclude_fields": history_exclude_fields,
     }
+    if track_history is not _UNSET and not isinstance(track_history, bool):
+        raise TypeError(f"track_history must be a bool, got {track_history!r}.")
+    if history_retention_days is not _UNSET and not (
+        history_retention_days is None
+        or (
+            isinstance(history_retention_days, int) and not isinstance(history_retention_days, bool)
+        )
+    ):
+        raise TypeError(
+            f"history_retention_days must be an int or None, got {history_retention_days!r}."
+        )
+    if history_exclude_fields is not _UNSET:
+        if not isinstance(history_exclude_fields, (list, tuple)) or not all(
+            isinstance(name, str) for name in history_exclude_fields
+        ):
+            raise TypeError(
+                f"history_exclude_fields must be a list of field names, got {history_exclude_fields!r}."
+            )
+        meta["history_exclude_fields"] = list(history_exclude_fields)
     given = {name: value for name, value in meta.items() if value is not _UNSET}
     admin_given = {
         name: value

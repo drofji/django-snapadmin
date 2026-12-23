@@ -212,7 +212,8 @@ class TestTheStartupCheckCountsIt:
              patch.object(Showcase, "data_retention_days", None), \
              patch.dict(registry._REGISTRY[LegacyStockLevel], data_retention_days=None), \
              patch.object(SnapadminAuditLog, "data_retention_days", staticmethod(lambda: 0)), \
-             override_settings(SNAPADMIN_EXPORT_RETENTION_DAYS=None, CELERY_BEAT_SCHEDULE={}):
+             override_settings(SNAPADMIN_EXPORT_RETENTION_DAYS=None, CELERY_BEAT_SCHEDULE={},
+                               SNAPADMIN_HISTORY_RETENTION_DAYS=0):
             assert checks.check_retention_purge_scheduled(None) == []
 
 

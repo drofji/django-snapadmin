@@ -218,6 +218,16 @@ def _field_permissions(models: list[type[Model]]) -> tuple[bool, str]:
     return True, f"{_count(fields, 'field')} on {_count(field_models, 'model')}"
 
 
+def _object_history() -> tuple[bool, str]:
+    """``track_history`` adoption (``snapadmin.history``)."""
+    from snapadmin.history import tracked_models
+
+    tracked = len(tracked_models())
+    if not tracked:
+        return False, ""
+    return True, _count(tracked, "model")
+
+
 def _retention_detail(
     model_count: int,
     file_model_count: int,
@@ -518,6 +528,7 @@ def _capabilities(*, live: bool = True) -> list[tuple[str, bool | None, str]]:
         ),
         ("snap_actions", *_snap_actions(models)),
         ("field_permissions", *_field_permissions(models)),
+        ("object_history", *_object_history()),
         (
             "gdpr_subject_access",
             subject_models > 0,

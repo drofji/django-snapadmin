@@ -101,6 +101,8 @@ MIDDLEWARE = [
     # AuthenticationMiddleware so SNAPADMIN_TENANT_RESOLVER can read
     # request.user. See SNAPADMIN_TENANT_RESOLVER below.
     'snapadmin.tenancy.SnapTenantMiddleware',
+    # Names the actor of the object history (track_history, snapadmin.W058).
+    'snapadmin.history.SnapHistoryMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -607,6 +609,8 @@ SNAPADMIN_APP_LABELS = {}    # {"auth": "Administration"} → rename a group's h
 # Export for a SIEM with `manage.py snapadmin_audit_export`.
 SNAPADMIN_AUDIT_LOG_ENABLED = env_bool('SNAPADMIN_AUDIT_LOG_ENABLED', True)
 SNAPADMIN_AUDIT_RETENTION_DAYS = int(os.getenv('SNAPADMIN_AUDIT_RETENTION_DAYS', '365'))
+# Object history (track_history on Customer and Order): days a version is kept; 0 = no purge.
+SNAPADMIN_HISTORY_RETENTION_DAYS = int(os.getenv('SNAPADMIN_HISTORY_RETENTION_DAYS', '365'))
 # True declares that an external scheduler (cron, a Kubernetes CronJob) runs
 # `manage.py snapadmin_purge_expired_data`, so snapadmin.W012 stops asking for a
 # Celery Beat entry. The demo schedules the purge through Beat, so it stays False.

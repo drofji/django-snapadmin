@@ -1,0 +1,40 @@
+{% load i18n %}{% get_current_language as LANGUAGE_CODE %}<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+</head>
+<body>
+<main>
+  <nav aria-label="{% translate 'Progress' %}">
+    <ol>
+      {% for page in steps %}
+        <li{% if page.current %} aria-current="step"{% endif %}>
+          {% if page.url and not page.current %}<a href="{{ page.url }}">{{ page.title }}</a>{% else %}{{ page.title }}{% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+  </nav>
+  <h1>{{ title }}</h1>
+  {% if form.errors %}
+    <div role="alert">
+      <p>{% translate "Please correct the errors below." %}</p>
+      <ul>
+        {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+        {% for field in form %}{% for error in field.errors %}
+          <li><a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a></li>
+        {% endfor %}{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="">
+    {% csrf_token %}
+    <input type="hidden" name="{{ step_field }}" value="{{ step.name }}">
+    {{ form.as_div }}
+    {% if previous_url %}<a href="{{ previous_url }}">{% translate "Back" %}</a>{% endif %}
+    <button type="submit">{% if is_last %}{% translate "Finish" %}{% else %}{% translate "Next" %}{% endif %}</button>
+  </form>
+</main>
+</body>
+</html>

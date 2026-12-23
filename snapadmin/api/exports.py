@@ -181,6 +181,7 @@ def _validate_export_filters(
 class ExportJobSerializer(serializers.ModelSerializer):
     progress_percent = serializers.IntegerField(read_only=True)
     eta_seconds = serializers.IntegerField(read_only=True, allow_null=True)
+    eta_at = serializers.DateTimeField(read_only=True, allow_null=True)
     download_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -197,6 +198,7 @@ class ExportJobSerializer(serializers.ModelSerializer):
             "processed_rows",
             "progress_percent",
             "eta_seconds",
+            "eta_at",
             "error",
             "created_at",
             "started_at",

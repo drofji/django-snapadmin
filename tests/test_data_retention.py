@@ -906,6 +906,8 @@ class TestPurgeReportsEveryModelItTouched:
             "demo.LegacyStockLevel": 0,
             "demo.Showcase": 0,
             "snapadmin.SnapadminAuditLog": 0,
+            # demo Customer and Order have track_history
+            "snapadmin.SnapObjectVersion": 0,
         }
         assert result["total"] == 0
         assert result["errors"] == {}
@@ -929,6 +931,8 @@ class TestPurgeReportsEveryModelItTouched:
         assert result["purged"] == {
             "demo.LegacyStockLevel": 0,
             "snapadmin.SnapadminAuditLog": 0,
+            # demo Customer and Order have track_history
+            "snapadmin.SnapObjectVersion": 0,
         }
 
     def test_the_command_names_every_model_and_deletes_nothing_in_dry_run(self):

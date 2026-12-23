@@ -9,7 +9,7 @@ deployments with no worker:
 Purges, in order: every registered model's ``data_retention_days`` /
 ``data_retention_date_field`` (and any ``data_retention_files`` storage
 objects), the ``SnapadminAuditLog`` table
-against ``SNAPADMIN_AUDIT_RETENTION_DAYS``, and — when
+against ``SNAPADMIN_AUDIT_RETENTION_DAYS``, the object history (``snapadmin.history``), and — when
 ``SNAPADMIN_EXPORT_RETENTION_DAYS`` is set — finished export/reindex job rows
 and their published files.
 """
@@ -116,6 +116,8 @@ class Command(BaseCommand):
             except Exception as exc:
                 self.stdout.write(self.style.ERROR(f"  ERROR {label}: {exc}"))
 
+        total += self._purge_history(now, dry_run)
+
         # Export/reindex job rows and their files (#RET2b) — opt-in via
         # SNAPADMIN_EXPORT_RETENTION_DAYS, unlike the two sweeps above.
         export_purge = purge_expired_export_jobs(now=now, dry_run=dry_run)
@@ -140,3 +142,21 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"\nTotal deleted: {total}"))
         else:
             self.stdout.write("\nDry run complete - no data was deleted")
+
+    def _purge_history(self, now, dry_run: bool) -> int:
+        """The object history's own windows; the number of versions deleted."""
+        from snapadmin import history
+
+        if not history.history_in_use():
+            return 0
+        label = f"snapadmin.{history.SnapObjectVersion.__name__}"
+        try:
+            count = history.SnapObjectVersion.purge_expired(now=now, dry_run=dry_run)
+        except Exception as exc:
+            self.stdout.write(self.style.ERROR(f"  ERROR {label}: {exc}"))
+            return 0
+        if dry_run:
+            self.stdout.write(f"  DRY RUN {label}: {count} records would be deleted")
+            return 0
+        self.stdout.write(self.style.SUCCESS(f"  DELETED {label}: {count} records"))
+        return count

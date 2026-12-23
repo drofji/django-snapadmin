@@ -12,7 +12,7 @@ the `0.x` beta series.
 
 ## Unreleased
 
-Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
+Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table).
 
 ### Breaking
 - `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
@@ -51,6 +51,15 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
   reads the alert body from `text`.
 
 ### Added
+- Object history (`track_history`): snapshots after every change, restore from the admin or
+  `/api/history/`, with masking, field guards, tenancy, retention, subject-request erasure and
+  `snapadmin_redact_history --versions`. New checks `E043`, `W058`, `W059`.
+- `eta_at` on background jobs.
+- `snapadmin.admin.register_inline()`: an inline on another app's admin (checks `E045`, `W056`).
+- `save_rows(request, parent, changed, deleted)` on an inline saves its rows through your own function;
+  SnapAdmin audits them and rolls the change form back on `ValidationError` (check `W057`).
+- `snapadmin.wizard.SnapWizardView` / `WizardStep`: session-backed step forms for end users.
+- `filter_title=` on a Snap field and `snap_field()`: the heading of its admin list filter.
 - Strict Content-Security-Policy support: no inline script or `<style>` in SnapAdmin's pages,
   `SNAPADMIN_CSP_STRICT` for status badges without `style=`, and `{% snap_csp_nonce %}`.
 - Export sources can be started: a dict entry of `SNAPADMIN_EXPORT_SOURCES` is accepted as `source` by
@@ -102,6 +111,7 @@ Upgrading: run `migrate` (`snapadmin.0009` and `0010` add columns).
 - `snapadmin_redact_history` cleans old admin history (dry run by default).
 
 ### Changed
+- The job ETA uses recent progress only and is empty for the first two progress reports.
 - Dashboard and audit styles and scripts are static files now: run `collectstatic`.
 - `/schema/` also authenticates like the API and is `Cache-Control: private`; an invalid token sent
   to it may now be refused.

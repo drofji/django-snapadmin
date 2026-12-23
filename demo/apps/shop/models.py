@@ -64,7 +64,7 @@ class Product(snap_models.SnapModel):
     # filterable=True on a DecimalField → generates a numeric range filter in the sidebar
     # row="pricing" → price + available appear side-by-side in the form
     price = snap_fields.SnapDecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price"), show_in_form=True, filterable=True, row="pricing", null=True, blank=True)
-    available = snap_fields.SnapBooleanField(default=True, verbose_name=_("Available"), show_in_form=True, filterable=True, row="pricing", blank=True)
+    available = snap_fields.SnapBooleanField(default=True, verbose_name=_("Available"), show_in_form=True, filterable=True, filter_title=_("In Stock"), row="pricing", blank=True)
 
     # The auto-generated REST FilterSet exposes null-checks and membership lists per
     # field type — no config needed. On this model:
@@ -236,6 +236,10 @@ class Customer(snap_models.SnapModel):
     subject_identifier = "email"
     subject_path = "email"
 
+    # Object history: a snapshot after every change, with restore (admin
+    # "Versions" page and GET /api/history/demo/customer/<id>/).
+    track_history = True
+
     class Meta:
         verbose_name = _("Customer")
         verbose_name_plural = _("Customers")
@@ -290,6 +294,7 @@ class Order(snap_models.SnapModel):
     # two fields a client may actually set.
     api_write_fields = ["customer", "total"]
     subject_path = "customer__email"  # one hop to the Customer subject's email
+    track_history = True  # tenant-scoped: each tenant sees only its own versions
 
     # @snap_action (#RFC1h) — a user-defined REST action, POST-only,
     # detail-level: POST /api/models/shop/Order/<pk>/recalculate_total/.
@@ -500,6 +505,11 @@ class OrderItem(snap_models.SnapModel):
 class OrderItemInline(SnapTabularInline):
     model = OrderItem
     extra = 1
+
+    # To save the rows through your own domain code instead of the ORM:
+    #
+    # def save_rows(self, request, parent, changed, deleted):
+    #     order_service.replace_items(parent, changed, deleted)
 
 Order.snap_inlines = [OrderItemInline]
 

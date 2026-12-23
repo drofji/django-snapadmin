@@ -55,6 +55,7 @@ class SnapFieldAttributeEnum(str, Enum):
     ROW = "row"  # Group fields in one row
     DELETE_REPLACED = "delete_replaced"  # file fields: drop the old file once replaced
     DELETE_ON_DELETE = "delete_on_delete"  # file fields: drop the file with its row
+    FILTER_TITLE = "filter_title"  # heading of the admin list filter
 
 
 class DjangoFieldAttributeEnum(str, Enum):
@@ -160,6 +161,9 @@ class SnapField:
         Allow the value to change after creation. ``False`` makes it write-once.
     ``autocomplete``
         Render a relation as an autocomplete widget instead of a full dropdown.
+    ``filter_title``
+        Heading of the admin list filter (text or lazy text), where
+        ``verbose_name`` reads badly. Default ``None``: the ``verbose_name``.
     ``tab`` / ``row``
         Lay the field out in a named form tab, or group it onto one row.
     ``wysiwyg`` / ``safe_html``
@@ -213,6 +217,7 @@ class SnapField:
         self.auto_sanitize = kwargs.get(SnapFieldAttributeEnum.AUTO_SANITIZE.value, True)
         self.tab = kwargs.get(SnapFieldAttributeEnum.TAB.value, None)
         self.row = kwargs.get(SnapFieldAttributeEnum.ROW.value, None)
+        self.filter_title = kwargs.get(SnapFieldAttributeEnum.FILTER_TITLE.value, None)
 
         return kwargs
 
@@ -383,6 +388,7 @@ _SNAP_FIELD_WRAPPER_KWARGS: frozenset[str] = frozenset(
         SnapFieldAttributeEnum.AUTO_SANITIZE.value,
         SnapFieldAttributeEnum.TAB.value,
         SnapFieldAttributeEnum.ROW.value,
+        SnapFieldAttributeEnum.FILTER_TITLE.value,
     }
     | _SNAP_FIELD_FILE_VALIDATOR_KWARGS
 )
@@ -511,7 +517,7 @@ def _detach_editable_from_deconstruct(field: models.Field, recorded_editable: ob
     field.deconstruct = types.MethodType(deconstruct, field)  # type: ignore[method-assign]
 
 
-def snap_field(field: models.Field, **kwargs: bool | str | None) -> models.Field:
+def snap_field(field: models.Field, **kwargs: bool | str | Promise | None) -> models.Field:
     """Attach SnapAdmin metadata to a plain Django field instance, in place.
 
     A ``Snap*Field`` subclass is sugar over two things: an ordinary Django

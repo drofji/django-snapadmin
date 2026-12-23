@@ -85,6 +85,12 @@ Declaring models
         The resumable background-job models — ``SnapJobBase``, ``SnapExportJob``,
         ``SnapReindexJob``, ``SnapImportJob`` — split out of ``snapadmin.models``
         (#SIMPL1f) the same way, and re-exported from there unchanged.
+    ``snapadmin.history`` · ``snapadmin.admin_history``
+        Object history for models with ``track_history``: ``SnapObjectVersion``
+        snapshots, ``SnapHistoryMiddleware`` (names the actor), ``versions_for``,
+        ``restore_version``, ``record_versions`` (for bulk writes). Encrypted
+        fields are never stored; masked and guarded ones are filtered on read.
+        REST in ``api.history``, the admin "Versions" page in ``admin_history``.
     ``snapadmin.admin_gen``
         The generated-admin machinery — ``get_admin_fields()``, ``get_admin_media()``,
         ``register_admin()``, ``register_all_admins()`` — split out of
@@ -110,10 +116,14 @@ Admin surface
     ``snapadmin.admin`` · ``snapadmin.unfold_compat``
         Admin base classes, the auto-registration machinery and
         ``register_builtin_admins()`` (the error-log, audit-log and token admins
-        for a project without SnapModels). Uses Unfold's themed classes when the
+        for a project without SnapModels), and ``register_inline()`` to add an
+        inline to another app's admin. Uses Unfold's themed classes when the
         ``[theme]`` extra is installed, stock Django admin otherwise — one
         process-wide decision (``unfold_compat.detect_unfold()``), logged and
         reported as ``W032`` when Unfold is listed but fails to import.
+    ``snapadmin.wizard``
+        ``SnapWizardView`` and ``WizardStep``: several forms behind one URL for
+        end users, kept in the session and passed to ``done()`` together.
     ``snapadmin.widgets`` · ``snapadmin.nesting`` · ``snapadmin.sanitize``
         Form widgets, nested-app grouping in the sidebar, HTML sanitization for
         wysiwyg values.
@@ -599,6 +609,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     # Validators (snapadmin.validators)
     "SnapPhoneValidator": "snapadmin.validators",
     "SnapColorValidator": "snapadmin.validators",
+    # Step forms for end users (snapadmin.wizard)
+    "SnapWizardView": "snapadmin.wizard",
+    "WizardStep": "snapadmin.wizard",
     "SnapFileValidator": "snapadmin.validators",
 }
 

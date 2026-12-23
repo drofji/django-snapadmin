@@ -29,6 +29,7 @@ NO_ADMIN_BY_DESIGN = {
     "SnapExportJob": "an operational record; its read-only admin is added only for an admin export source",
     "SnapImportJob": "an operational record, created and read through snapadmin_import and its job",
     "SnapReindexJob": "an operational record, created and read through the reindex endpoints and command",
+    "SnapObjectVersion": "read per object, masked and tenant-scoped, on the Versions page of its model's admin",
 }
 
 MONITOR = "snapadmin.middleware.SnapErrorMonitorMiddleware"

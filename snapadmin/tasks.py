@@ -128,6 +128,7 @@ def purge_expired_data(self):
     purge failed — see the module docstring's outcome convention.
     """
     from django.apps import apps
+    from snapadmin import history
     from snapadmin.exporting import purge_expired_export_jobs
     from snapadmin.models import SnapadminAuditLog, SnapPurgeError, _retention_configured
     from snapadmin.registry import is_registered
@@ -172,6 +173,18 @@ def purge_expired_data(self):
         label = f"snapadmin.{SnapadminAuditLog.__name__}"
         try:
             count = SnapadminAuditLog.purge_expired(now=now)
+            summary[label] = count
+            logger.info("purge_expired_data_deleted", model=label, count=count)
+        except Exception as exc:
+            errors[label] = str(exc)
+            logger.error("purge_expired_data_error", model=label, error=str(exc))
+
+    # Object history: its own windows, see SnapObjectVersion.purge_expired.
+    if history.history_in_use():
+        considered += 1
+        label = f"snapadmin.{history.SnapObjectVersion.__name__}"
+        try:
+            count = history.SnapObjectVersion.purge_expired(now=now)
             summary[label] = count
             logger.info("purge_expired_data_deleted", model=label, count=count)
         except Exception as exc:

@@ -433,7 +433,10 @@ class TestHonestAbsences:
         # it, purge_expired_data()'s separate SnapadminAuditLog sweep (#RET2a)
         # would also run here and need real database access this test does
         # not set up, which is no part of what this test is checking.
-        with override_settings(SNAPADMIN_AUDIT_RETENTION_DAYS=0):
+        # The object-history leftover sweep is off for the same reason.
+        with override_settings(
+            SNAPADMIN_AUDIT_RETENTION_DAYS=0, SNAPADMIN_HISTORY_RETENTION_DAYS=0
+        ):
             result = purge_expired_data()
         assert result["purged"] == {}
         assert result["total"] == 0

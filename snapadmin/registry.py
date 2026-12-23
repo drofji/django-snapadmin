@@ -50,6 +50,11 @@ from weakref import WeakKeyDictionary
 #: subclass, which keeps its configuration as class attributes.
 _REGISTRY: WeakKeyDictionary[type, dict[str, Any]] = WeakKeyDictionary()
 
+#: Lower-case model label -> inlines added from outside its admin
+#: (:func:`snapadmin.admin.register_inline`). Keyed by label, so a child app can
+#: name a model that is not imported yet.
+_EXTRA_INLINES: dict[str, list[type]] = {}
+
 #: Sentinel for "the caller asked for a name nothing has configured". Distinct
 #: from ``None``, which several settings use as a meaningful value.
 _MISSING = object()
@@ -70,6 +75,23 @@ def register(model: type, **meta: Any) -> type:
 def is_registered(model: type) -> bool:
     """Whether ``model`` is a SnapAdmin model — the gate every surface asks."""
     return model in _REGISTRY
+
+
+def add_inline(label: str, inline: type) -> None:
+    """Remember ``inline`` for the model ``label``; the same pair twice is a no-op."""
+    inlines = _EXTRA_INLINES.setdefault(label.lower(), [])
+    if inline not in inlines:
+        inlines.append(inline)
+
+
+def extra_inlines(model: Any) -> list[type]:
+    """The inlines registered from outside for ``model``."""
+    return list(_EXTRA_INLINES.get(model._meta.label_lower, ()))
+
+
+def inline_registrations() -> dict[str, list[type]]:
+    """Every outside registration, by lower-case model label (a copy)."""
+    return {label: list(inlines) for label, inlines in _EXTRA_INLINES.items()}
 
 
 def is_snap_model(model: type) -> bool:

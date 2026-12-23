@@ -637,6 +637,14 @@ CKEditor and your own `safe_html` markup are not covered. SnapAdmin does not sen
   - **Honest limits, printed on every run:** this command reaches only the SnapAdmin registry — it
     cannot see or touch a backup bundle, an Elasticsearch copy a model does not itself mirror, or any
     third-party store a project integrates outside SnapAdmin.
+- **Object history** (opt-in, `track_history`) — a snapshot per change in `SnapObjectVersion`, not
+  registered and so not on the generated REST/GraphQL/export surfaces. Encrypted fields, blind indexes and
+  `history_exclude_fields` are never stored; masked and read-guarded values are stored and filtered on
+  every read (admin, `/api/history/`). Reads are scoped to the version's tenant; a restore never changes
+  an existing row's tenant and never sets a field the user may not read, write or see unmasked. Retention
+  (`SNAPADMIN_HISTORY_RETENTION_DAYS`, 365), the row purge and the subject request erase versions. The
+  subject reference is an unkeyed SHA-256 (pseudonymous). Not covered: bulk writes and raw SQL are not
+  recorded, and backups keep old versions.
 - **Backups** — 3-2-1 database backups with local/network/FTP(S)/SFTP/S3-compatible targets; transport
   credentials come from `SNAPADMIN_BACKUP_*` settings/env, never hard-coded. The S3 destination
   supports the ambient AWS credential chain (environment variables, a shared config file, an IAM

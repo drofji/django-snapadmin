@@ -1,0 +1,38 @@
+{% extends "admin/base_site.html" %}{% load i18n static snapadmin_csp %}{% comment %}
+Stored versions of one object, newest first, with restore.
+Context is built by SnapHistoryAdminMixin.versions_view().
+{% endcomment %}
+
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'snapadmin/css/audit.css' %}" {% snap_csp_nonce %}>
+{% endblock %}
+
+{% block content %}
+<div id="snapadmin-object-versions">
+    <p><a href="{{ changelist_url }}">&larr; {{ opts.verbose_name_plural|capfirst }}</a></p>
+
+    {% for item in items %}
+    <div class="module snap-audit-entry">
+        <h2>{{ item.version.timestamp }} — {{ item.version.get_action_display }}</h2>
+        <p class="snap-audit-meta">
+            {% blocktranslate trimmed with actor=item.version.actor_repr|default:_("anonymous") %}
+                by {{ actor }}
+            {% endblocktranslate %}
+        </p>
+        {% include "snapadmin/audit_diff.html" with rows=item.rows %}
+        {% if may_restore %}
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="version" value="{{ item.version.pk }}">
+            <button type="submit" class="button">{% translate "Restore this version" %}</button>
+        </form>
+        {% endif %}
+    </div>
+    {% empty %}
+    <p>{% translate "No versions have been stored for this object." %}</p>
+    {% endfor %}
+
+    {% if page.has_previous %}<a href="?p={{ page.previous_page_number }}">&larr; {% translate "Newer" %}</a>{% endif %}
+    {% if page.has_next %}<a href="?p={{ page.next_page_number }}">{% translate "Older" %} &rarr;</a>{% endif %}
+</div>
+{% endblock %}

@@ -133,6 +133,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from django.apps import apps
 
+        from snapadmin import history
         from snapadmin.registry import get_model_meta, is_registered
 
         app_label, _, model_name = options["model"].partition(".")
@@ -166,7 +167,10 @@ class Command(BaseCommand):
         failed: list[str] = []
         stale: list[str] = []
         matches = self._collect_matches(identifier, failed)
-        if not matches and not failed:
+        # Rows deleted earlier, or since renamed, live on in the object history.
+        refs = history.subject_refs(identifier, matches)
+        versions = history.subject_history(refs, matches)
+        if not matches and not failed and not versions:
             self.stdout.write("No rows matched this identifier in any subject-scoped model.")
             return
 
@@ -175,11 +179,12 @@ class Command(BaseCommand):
                 matches,
                 unreadable=failed,
                 identifier=identifier,
+                refs=refs,
                 operator=operator,
                 export_format=options["format"],
                 recipients=options["recipient"],
             )
-        elif matches or options["confirm"]:
+        elif matches or versions or options["confirm"]:
             from contextlib import ExitStack
 
             from snapadmin.tenancy import _background_context
@@ -193,6 +198,7 @@ class Command(BaseCommand):
                 failed += self._run_delete(
                     matches,
                     identifier=identifier,
+                    refs=refs,
                     operator=operator,
                     confirm=options["confirm"],
                     unreadable=failed,
@@ -293,6 +299,7 @@ class Command(BaseCommand):
         unreadable: list[str],
         identifier: str,
         operator,
+        refs: set[str] | None = None,
         export_format: str,
         recipients: list[str],
     ) -> list[str]:
@@ -310,6 +317,16 @@ class Command(BaseCommand):
             "unmasked": True,
             "files": [],
         }
+
+        from snapadmin import history
+
+        # Before any file is written: a refusal leaves nothing behind.
+        try:
+            entries, unknown = history.export_subject_history(
+                refs or {history.subject_ref(identifier)}, operator
+            )
+        except PermissionError as exc:
+            raise CommandError(f"Export of the object history failed: {exc}") from exc
 
         failed: list[str] = []
         for model, rows in matches.items():
@@ -353,6 +370,31 @@ class Command(BaseCommand):
             )
             self.stdout.write(
                 self.style.SUCCESS(f"  EXPORTED {model._meta.label}: {len(rows)} row(s)")
+            )
+
+        if entries:
+            history_name = (
+                f"sar_history_{_identifier_fingerprint(identifier)}_{uuid.uuid4().hex}.json"
+            )
+            stored = storage.save(
+                history_name, _as_content_file(json.dumps(entries, indent=2, sort_keys=True))
+            )
+            manifest["files"].append(
+                {
+                    "model": "snapadmin.SnapObjectVersion",
+                    "row_count": len(entries),
+                    "file": stored,
+                    "format": "json",
+                }
+            )
+            self.stdout.write(self.style.SUCCESS(f"  EXPORTED object history: {len(entries)}"))
+        if unknown:
+            manifest["history_omitted"] = unknown
+            self.stdout.write(
+                self.style.WARNING(
+                    "  History of models that are no longer installed was left out: "
+                    + ", ".join(unknown)
+                )
             )
 
         if unreadable or failed:
@@ -412,12 +454,15 @@ class Command(BaseCommand):
         *,
         identifier: str,
         operator,
+        refs: set[str] | None = None,
         confirm: bool,
         unreadable: Sequence[str] = (),
         stale: list[str] | None = None,
     ) -> list[str]:
         from django.db import router
         from django.db.models.deletion import Collector, ProtectedError
+
+        from snapadmin import history
 
         from snapadmin.models import (
             EsQuerySet,
@@ -462,6 +507,11 @@ class Command(BaseCommand):
                 report[model._meta.label] = report.get(model._meta.label, 0) + len(objs)
         stored_files = _stored_files_of(collector) if collector is not None else []
 
+        # Counted before the rows go: deleting them removes their versions too.
+        refs = refs or {history.subject_ref(identifier)}
+        erased = history.subject_history(refs, {**matches, **_cascaded(collector)})
+        version_count = sum(queryset.count() for queryset in erased)
+
         mode = "DRY RUN" if not confirm else "DELETED"
         planned = dict(report)
         if not confirm:
@@ -472,12 +522,16 @@ class Command(BaseCommand):
         if not confirm:
             # A count only: a stored file's name is often personal data itself.
             self.stdout.write(f"  DRY RUN files: {len(stored_files)}")
+            if version_count:
+                self.stdout.write(f"  DRY RUN history versions: {version_count}")
             self.stdout.write("\nDry run complete — no data was deleted. Pass --confirm to delete.")
             return []
 
         stale = [] if stale is None else stale
         if collector is not None:
-            stale += self._delete_collected(collector)
+            with history.erasing():
+                stale += self._delete_collected(collector)
+        self._erase_history(erased, version_count)
         deleted_files, failed_files = _delete_stored_files(stored_files)
         self.stdout.write(f"  DELETED files: {deleted_files}")
         if failed_files:
@@ -505,6 +559,7 @@ class Command(BaseCommand):
             identifier,
             report,
             files_deleted=deleted_files,
+            versions_deleted=version_count,
             failed=sorted({*unreadable, *failed, *stale}),
         )
         self.stdout.write(
@@ -513,6 +568,13 @@ class Command(BaseCommand):
             )
         )
         return failed
+
+    def _erase_history(self, erased: list, version_count: int) -> None:
+        """What the row deletion did not already take with it (rows deleted earlier)."""
+        for queryset in erased:
+            queryset.delete()
+        if version_count:
+            self.stdout.write(f"  DELETED history versions: {version_count}")
 
     def _delete_collected(self, collector) -> list[str]:
         """Delete the collected rows and their Elasticsearch documents; the labels
@@ -547,6 +609,7 @@ class Command(BaseCommand):
         report: dict[str, int],
         *,
         files_deleted: int,
+        versions_deleted: int,
         failed: list[str],
     ) -> None:
         from snapadmin.models import SnapadminAuditLog
@@ -566,9 +629,20 @@ class Command(BaseCommand):
             changes={
                 "models_deleted": {"old": None, "new": report},
                 "files_deleted": {"old": None, "new": files_deleted},
+                **(
+                    {"history_versions_deleted": {"old": None, "new": versions_deleted}}
+                    if versions_deleted
+                    else {}
+                ),
                 **({"models_failed": {"old": None, "new": failed}} if failed else {}),
             },
         )
+
+
+def _cascaded(collector) -> dict:
+    """``{model: rows}`` of everything ``collector`` collected row by row. A tracked
+    model has delete receivers, so none of its rows is ever fast-deleted."""
+    return {} if collector is None else {m: list(rows) for m, rows in collector.data.items()}
 
 
 def _mirrored_keys(collector) -> dict:

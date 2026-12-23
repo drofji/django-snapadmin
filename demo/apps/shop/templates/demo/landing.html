@@ -272,6 +272,7 @@
         {# Admin #}
         <section role="tabpanel" id="p-admin" aria-labelledby="t-admin" hidden>
           <p class="panel-title">{% trans "Admin & tools" %}</p>
+          {% if perms.demo.add_customer %}<p class="actions"><a class="btn secondary" href="{% url 'customer-wizard' %}">+ {% trans "Customer" %}</a></p>{% endif %}
           {% if user.is_staff %}
             <div class="actions">
               <a class="btn" href="{{ admin_url }}">{% trans "Open Admin" %}</a>

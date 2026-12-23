@@ -16,6 +16,7 @@ from django.urls import reverse
 from elasticsearch import NotFoundError
 
 from demo.apps.shop.models import Customer, SearchLog
+from snapadmin.history import SnapObjectVersion
 from snapadmin.es import EsQuerySet, SnapEsUnavailable
 from snapadmin.models import SnapadminAuditLog
 
@@ -249,6 +250,8 @@ def test_get_with_elasticsearch_off_is_still_does_not_exist(cluster):
 
 def test_a_dry_run_with_only_an_unreadable_model_fails_without_deleting(cluster, subject_log):
     Customer.objects.all().delete()
+    # The deleted customers' object history would be reported by the dry run too.
+    SnapObjectVersion.objects.all().delete()
     es = cluster(_subject_es(search=True, count=True))
 
     out, error = _sar("delete")

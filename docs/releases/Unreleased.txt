@@ -92,6 +92,26 @@ Breaking
 Added
 -----
 
+* **Object history** (``snapadmin.history``): ``track_history = True`` (or ``@snap_model(track_history=True)``)
+  stores a snapshot after every change and restores a version, a deleted row included, from the admin
+  "Versions" page or ``/api/history/``. Encrypted and ``history_exclude_fields`` values are never stored;
+  masking, field guards and tenancy apply. Retention (``SNAPADMIN_HISTORY_RETENTION_DAYS``, 365), the
+  subject request and ``snapadmin_redact_history --versions`` cover it. Add
+  ``snapadmin.history.SnapHistoryMiddleware`` to name the actor and run ``migrate``. New checks ``E043``,
+  ``W058``, ``W059``.
+* ``eta_at`` on export, reindex and import jobs (REST export job and ``snapadmin_reindex`` output).
+
+* **``register_inline()``** (``snapadmin.admin``) adds an inline to the admin of another app's model, read
+  per request (``register_inline("shop.Product", ReviewInline)``). New checks ``E045`` and ``W056``.
+* **``save_rows`` on an inline** saves its rows through your own function instead of the ORM; SnapAdmin
+  writes the audit rows afterwards, and a ``ValidationError`` rolls the whole change form back. ``W057``
+  reports an admin that would never call it.
+* **Step forms for end users**: ``SnapWizardView`` and ``WizardStep`` (``snapadmin.wizard``) collect
+  several forms behind one URL in the session and pass them to ``done()`` together. No new dependency;
+  file fields are not supported.
+* **``filter_title=``** on a Snap field (and ``snap_field()``) sets the heading of its admin list filter.
+  No migration.
+
 * **Strict Content-Security-Policy support.** SnapAdmin's own pages have no inline script, ``<style>``
   block or event-handler attribute. ``SNAPADMIN_CSP_STRICT = True`` (default ``False``) also draws status
   badges without ``style=`` (``snapadmin/js/admin.js`` applies it), and ``{% snap_csp_nonce %}`` from
@@ -248,6 +268,9 @@ Added
 
 Changed
 -------
+
+* The job ETA is computed over a window of recent progress reports instead of the whole run. It is empty
+  until three samples exist (the first two progress reports).
 
 * The dashboard and audit-trail styles and scripts moved into static files (``dashboard.css``,
   ``audit.css``, ``charts.js``, ``language_switcher.js``). Run ``collectstatic`` when upgrading. A project

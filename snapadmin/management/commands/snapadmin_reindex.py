@@ -37,6 +37,7 @@ import time
 
 from django.apps import apps
 from django.conf import settings
+from django.utils import timezone
 from django.core.management.base import BaseCommand, CommandError
 
 from snapadmin.conf import get_setting
@@ -199,7 +200,10 @@ class Command(BaseCommand):
     def _progress_for(self, label: str, interval):
         def _progress(job):
             eta = job.eta_seconds
+            eta_at = job.eta_at if eta else None
             eta_str = f" ETA {eta}s" if eta else ""
+            if eta_at is not None:
+                eta_str += f" (at {timezone.localtime(eta_at):%H:%M:%S})"
             self.stdout.write(
                 f"  {label}: {job.processed_rows}/{job.total_rows} "
                 f"({job.progress_percent}%){eta_str}"

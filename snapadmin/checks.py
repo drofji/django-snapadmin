@@ -23,6 +23,8 @@ from django.apps import AppConfig, apps
 from django.conf import settings
 from django.core.checks import CheckMessage, Error, Info, Warning
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
+from django.db import models
+from django.forms.models import _get_foreign_key
 from django.utils.module_loading import import_string
 
 from snapadmin import conf
@@ -32,14 +34,18 @@ from snapadmin.conf import (
     get_setting,
 )
 from snapadmin.es.backend import client_class, search_backend
+from snapadmin.logging_config import get_logger
 from snapadmin.limits import DEFAULT_LOGIN_LIMITS, _login_limits_problem
 from snapadmin.registry import (
     get_model_meta,
+    inline_registrations,
     is_es_mirrored,
     is_registered,
     is_snap_model,
     meta_for,
 )
+
+logger = get_logger(__name__)
 
 
 def _resolve_model(dotted: str):
@@ -1056,14 +1062,18 @@ def check_retention_purge_scheduled(app_configs, **kwargs):
     define it; a cron entry calling the management command directly is
     invisible here, so ``SNAPADMIN_PURGE_EXTERNAL = True`` declares one.
     """
+    from snapadmin.history import retention_window, tracked_models
     from snapadmin.models import SnapadminAuditLog, _retention_configured
 
     if _number_problem(get_setting("SNAPADMIN_AUDIT_RETENTION_DAYS", None), int):
         return []  # snapadmin.E029 reports it; reading it here would raise
+    if _number_problem(get_setting("SNAPADMIN_HISTORY_RETENTION_DAYS", None), int):
+        return []
 
     configured = (
         SnapadminAuditLog.data_retention_days() > 0
         or bool(get_setting("SNAPADMIN_EXPORT_RETENTION_DAYS", None))
+        or any(retention_window(model) for model in tracked_models().values())
         or any(_retention_configured(model) for model in apps.get_models() if is_registered(model))
     )
     if not configured:
@@ -2814,29 +2824,128 @@ def _guarded_sides(model) -> set[str]:
     }
 
 
+def _declared_inlines() -> list[type]:
+    """Every inline a check can see: each admin's ``inlines`` and the registered ones."""
+    from django.contrib.admin.sites import all_sites
+
+    found: list[type] = []
+    for site in all_sites:
+        for model_admin in getattr(site, "_registry", {}).values():
+            found.extend(getattr(model_admin, "inlines", None) or ())
+    for inlines in inline_registrations().values():
+        found.extend(inlines)
+    return found
+
+
+def _registration_problem(model: type[models.Model], inline: type) -> str:
+    """Why ``inline`` cannot sit on ``model``'s change form; empty when it can."""
+    child = getattr(inline, "model", None)
+    if child is None:
+        return "it names no model"
+    if getattr(inline, "ct_field", None):
+        return ""  # a generic inline hangs on the content type, not on a foreign key
+    try:
+        _get_foreign_key(model, child, fk_name=getattr(inline, "fk_name", None))
+    except ValueError as exc:
+        return str(exc).rstrip(".")
+    return ""
+
+
+def check_registered_inlines(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E045`` / ``W056``: a ``register_inline()`` that cannot work, or
+    one no admin will show."""
+    from django.contrib.admin.sites import all_sites
+
+    from snapadmin.models import SnapSaveMixin
+
+    found: list[CheckMessage] = []
+    for label, inlines in sorted(inline_registrations().items()):
+        names = _format_labels([f"{i.__module__}.{i.__qualname__}" for i in inlines])
+        try:
+            model = apps.get_model(label)
+        except LookupError:
+            found.append(
+                Error(
+                    f"register_inline() names {label!r}, which is not an installed model "
+                    f"({names}).",
+                    hint='Name the target as "app_label.Model" of an app in INSTALLED_APPS.',
+                    id="snapadmin.E045",
+                )
+            )
+            continue
+        for inline in inlines:
+            problem = _registration_problem(model, inline)
+            if problem:
+                found.append(
+                    Error(
+                        f"{inline.__module__}.{inline.__qualname__} is registered for "
+                        f"{model._meta.label}, but {problem}.",
+                        hint="Give the inline's model a ForeignKey to the target and set "
+                        "fk_name when it has several.",
+                        id="snapadmin.E045",
+                    )
+                )
+        admins = [s._registry[model] for s in all_sites if model in getattr(s, "_registry", {})]
+        if not admins or not all(isinstance(a, SnapSaveMixin) for a in admins):
+            found.append(
+                Warning(
+                    f"register_inline() for {model._meta.label} has no effect on "
+                    f"{'any admin' if not admins else 'a hand-written admin'} ({names}).",
+                    hint="Register an admin for the model, with "
+                    "snapadmin.models.SnapSaveMixin among its bases.",
+                    id="snapadmin.W056",
+                )
+            )
+    return found
+
+
+def check_save_rows_is_called(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W057``: an inline defines ``save_rows`` but its admin lacks
+    ``SnapSaveMixin``, so Django saves the rows through the ORM."""
+    from django.contrib.admin.sites import all_sites
+
+    from snapadmin.models import SnapSaveMixin
+
+    offenders = sorted(
+        {
+            f"{inline.__module__}.{inline.__qualname__} ({model._meta.label})"
+            for site in all_sites
+            for model, model_admin in getattr(site, "_registry", {}).items()
+            if not isinstance(model_admin, SnapSaveMixin)
+            for inline in getattr(model_admin, "inlines", None) or ()
+            if hasattr(inline, "save_rows")
+        }
+    )
+    if not offenders:
+        return []
+    return [
+        Warning(
+            f"{_format_labels(offenders)}: save_rows() is never called, because the admin "
+            "lacks SnapSaveMixin — the rows are saved through the ORM.",
+            hint="Add snapadmin.models.SnapSaveMixin as a base of that ModelAdmin.",
+            id="snapadmin.W057",
+        )
+    ]
+
+
 def check_inlines_use_field_guards(app_configs, **kwargs) -> list[CheckMessage]:
     """``snapadmin.W045``: an inline edits a model with masked or read-guarded
     fields without the guard, so the parent's form shows them raw.
 
-    Reads each admin's ``inlines`` on every ``AdminSite``; an inline returned only
-    by a dynamic ``get_inlines()`` cannot be seen.
+    Reads each admin's ``inlines`` on every ``AdminSite`` and those added with
+    :func:`snapadmin.admin.register_inline`; an inline returned only by a dynamic
+    ``get_inlines()`` cannot be seen.
     """
-    from django.contrib.admin.sites import all_sites
-
     from snapadmin.masking import _HiddenFieldsAdminMixin, get_masked_fields
 
     offenders: set[str] = set()
-    for site in all_sites:
-        for model_admin in getattr(site, "_registry", {}).values():
-            for inline in getattr(model_admin, "inlines", None) or ():
-                model = getattr(inline, "model", None)
-                if model is None or issubclass(inline, _HiddenFieldsAdminMixin):
-                    continue
-                masked = get_masked_fields(model._meta.app_label, str(model._meta.model_name))
-                if masked or "read" in _guarded_sides(model):
-                    offenders.add(
-                        f"{inline.__module__}.{inline.__qualname__} ({model._meta.label})"
-                    )
+    for inline in _declared_inlines():
+        model = getattr(inline, "model", None)
+        if model is None or issubclass(inline, _HiddenFieldsAdminMixin):
+            continue
+        masked = get_masked_fields(model._meta.app_label, str(model._meta.model_name))
+        if masked or "read" in _guarded_sides(model):
+            offenders.add(f"{inline.__module__}.{inline.__qualname__} ({model._meta.label})")
     if not offenders:
         return []
     return [
@@ -2938,6 +3047,7 @@ _NUMERIC_SETTINGS: dict[str, type] = {
     "SNAPADMIN_API_PAGE_SIZE": int,
     "SNAPADMIN_API_TOKEN_TOUCH_INTERVAL": int,
     "SNAPADMIN_AUDIT_RETENTION_DAYS": int,
+    "SNAPADMIN_HISTORY_RETENTION_DAYS": int,
     "SNAPADMIN_BACKUP_FTP_PORT": int,
     "SNAPADMIN_BACKUP_KEEP": int,
     "SNAPADMIN_BACKUP_KEEP_DAILY": int,
@@ -3431,6 +3541,81 @@ def check_export_sources(app_configs, **kwargs) -> list[CheckMessage]:
     ]
 
 
+# ── Object history (snapadmin.history) ────────────────────────────────────────
+
+
+def check_history_configuration(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.E043``: a ``track_history`` declaration that cannot be applied."""
+    from snapadmin.history import configuration_problems
+
+    return [
+        Error(
+            f"{model._meta.label}: {problem}",
+            hint="History is not recorded for this model until this is fixed.",
+            obj=model,
+            id="snapadmin.E043",
+        )
+        for model in apps.get_models()
+        if is_registered(model)
+        for problem in configuration_problems(model)
+    ]
+
+
+def check_history_middleware(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W058``: history is tracked but no version can name its actor."""
+    from snapadmin.history import SnapHistoryMiddleware, tracked_models
+
+    if not tracked_models():
+        return []
+    for path in getattr(settings, "MIDDLEWARE", None) or []:
+        try:
+            middleware = import_string(path)
+        except ImportError:
+            logger.warning("middleware_not_importable", path=path)
+            continue
+        if isinstance(middleware, type) and issubclass(middleware, SnapHistoryMiddleware):
+            return []
+    return [
+        Warning(
+            "A model has track_history, but SnapHistoryMiddleware is not installed, so "
+            "versions written during a request name no actor.",
+            hint='Add "snapadmin.history.SnapHistoryMiddleware" to MIDDLEWARE, after '
+            "authentication.",
+            id="snapadmin.W058",
+        )
+    ]
+
+
+def check_history_subject_path(app_configs, **kwargs) -> list[CheckMessage]:
+    """``snapadmin.W059``: a tracked model's subject is reached over a to-many relation."""
+    from snapadmin.history import tracked_models
+
+    messages: list[CheckMessage] = []
+    for model in tracked_models().values():
+        path = get_model_meta(model, "subject_path", None)
+        current = model
+        for part in (path or "").split("__"):
+            try:
+                field = current._meta.get_field(part)
+            except FieldDoesNotExist:
+                break
+            if field.many_to_many or field.one_to_many:
+                messages.append(
+                    Warning(
+                        f"{model._meta.label}: subject_path {path!r} crosses a to-many "
+                        "relation, so a subject request may not find the history of deleted "
+                        "rows.",
+                        obj=model,
+                        id="snapadmin.W059",
+                    )
+                )
+                break
+            if not field.is_relation or field.related_model is None:
+                break
+            current = field.related_model
+    return messages
+
+
 ALL_CHECKS = [
     check_export_sources,
     check_api_throttle_classes,
@@ -3494,6 +3679,8 @@ ALL_CHECKS = [
     check_pii_access_check,
     check_backup_retention,
     check_export_dir_exposed,
+    check_registered_inlines,
+    check_save_rows_is_called,
 ]
 
 

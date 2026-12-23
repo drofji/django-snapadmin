@@ -1162,4 +1162,9 @@ class _HiddenFieldsAdminMixin:
         changelist = super().get_changelist_instance(request)
         if changelist.date_hierarchy and self._snap_hidden(request, changelist.date_hierarchy):
             changelist.date_hierarchy = None
+        # filter_title=: every list filter class renders its heading from .title.
+        for spec in changelist.filter_specs:
+            title = getattr(getattr(spec, "field", None), "filter_title", None)
+            if title:
+                spec.title = title
         return changelist
