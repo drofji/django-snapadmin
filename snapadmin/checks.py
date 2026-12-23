@@ -3587,8 +3587,10 @@ def check_history_middleware(app_configs, **kwargs) -> list[CheckMessage]:
 
 
 def check_history_subject_path(app_configs, **kwargs) -> list[CheckMessage]:
-    """``snapadmin.W059``: a tracked model's subject is reached over a to-many relation."""
-    from snapadmin.history import tracked_models
+    """``snapadmin.W059``: a subject request may not reach all of a tracked model's
+    history: its ``subject_path`` crosses a to-many relation, or leads to a
+    data-subject model that is not tracked itself."""
+    from snapadmin.history import tracked_model, tracked_models
 
     messages: list[CheckMessage] = []
     for model in tracked_models().values():
@@ -3613,6 +3615,23 @@ def check_history_subject_path(app_configs, **kwargs) -> list[CheckMessage]:
             if not field.is_relation or field.related_model is None:
                 break
             current = field.related_model
+        if (
+            current is not model
+            and is_registered(current)
+            and get_model_meta(current, "is_data_subject", False)
+            and tracked_model(current) is None
+        ):
+            messages.append(
+                Warning(
+                    f"{model._meta.label}: subject_path {path!r} leads to "
+                    f"{current._meta.label}, which has no track_history: after its "
+                    "identifier changes, a subject request cannot find the history of "
+                    "rows deleted before.",
+                    hint=f"Set track_history on {current._meta.label}.",
+                    obj=model,
+                    id="snapadmin.W059",
+                )
+            )
     return messages
 
 

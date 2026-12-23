@@ -940,6 +940,14 @@ msgstr "Wstecz"
 msgid "Finish"
 msgstr "Zakończ"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Nie można przywrócić: pole „%(field)s” wskazuje wiersz, który nie jest dostępny."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Nie można przywrócić: zapisana wartość pola „%(field)s” jest nieprawidłowa."
+
 #~ msgid "English"
 #~ msgstr "Angielski"
 

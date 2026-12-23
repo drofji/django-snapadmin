@@ -706,9 +706,23 @@ class PIIMaskingAdminMixin(_HiddenFieldsAdminMixin):
 class _SaveRowsRejected(Exception):
     """An inline's ``save_rows`` refused the rows: undo the whole change form."""
 
-    def __init__(self, error: ValidationError):
+    def __init__(self, error: ValidationError, parent: tuple[Any, Any, bool]):
         super().__init__(error)
         self.error = error
+        #: ``(model, key, existed before this request)`` of the parent row.
+        self.parent = parent
+
+
+def _resync_es(rows: list[tuple[Any, Any, bool]]) -> None:
+    """Bring the Elasticsearch mirror back in line with a rolled-back save: a row
+    that existed is indexed again, the document of a new one is removed."""
+    for model, pk, existed in rows:
+        if not (registry.is_es_mirrored(model) and model._es_mirrors()):
+            continue
+        if not existed:
+            model.delete_pks_from_es([pk])
+        elif model.es_storage_mode != EsStorageMode.ES_ONLY:
+            model.index_pks_in_es([pk])
 
 
 class SnapSaveMixin:
@@ -743,6 +757,8 @@ class SnapSaveMixin:
             return self._changeform_view_guarded(request, *args, **kwargs)
         except _SaveRowsRejected as rejected:
             # Raised through Django's transaction, so the parent is rolled back too.
+            # Elasticsearch has no transaction: put its documents back by hand.
+            _resync_es([rejected.parent, *getattr(request, "_snap_saved_rows", ())])
             for message in rejected.error.messages:
                 self.message_user(request, message, messages.ERROR)
             return HttpResponseRedirect(request.get_full_path())
@@ -1011,15 +1027,19 @@ class SnapSaveMixin:
 
         created = []
         if save_rows is None:
+            saved = request.__dict__.setdefault("_snap_saved_rows", [])
             for deleted in formset.deleted_objects:
                 audit.record_audit(request, audit.DELETE, deleted, None)
+                saved.append((type(deleted), deleted.pk, True))
                 deleted.delete()
 
             for instance in instances:
                 if instance._state.adding:
                     self._stamp_tenant(instance)
                     created.append(instance)
+                existed = not instance._state.adding
                 instance.save()
+                saved.append((type(instance), instance.pk, existed))
             formset.save_m2m()
         elif instances or formset.deleted_objects:
             for instance in instances:
@@ -1033,7 +1053,8 @@ class SnapSaveMixin:
             try:
                 save_rows(request, formset.instance, instances, list(formset.deleted_objects))
             except ValidationError as exc:
-                raise _SaveRowsRejected(exc) from exc
+                parent = formset.instance
+                raise _SaveRowsRejected(exc, (type(parent), parent.pk, change)) from exc
             for deleted in doomed:
                 audit.record_audit(request, audit.DELETE, deleted, None)
 

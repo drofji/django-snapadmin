@@ -1609,7 +1609,8 @@ register_inline("shop.Product", ReviewInline)   # or register_inline(Product, Re
     <li>Audit rows are written after the hook returns; give a new row its <code>pk</code> so the entry
       can name it. The hook is not called when no row changed.</li>
     <li>A <code>ValidationError</code> rolls back the whole change form, parent included, and shows the
-      message; the entered values are lost. Any other exception propagates. Writes to another database
+      message; the entered values are lost. Any other exception propagates. Elasticsearch documents of the
+      parent and of inline rows the ORM had already saved are put back. Writes to another database
       or an outside service are not rolled back.</li>
     <li>The admin needs <code>SnapSaveMixin</code> (generated admins have it); otherwise the hook is
       never called, <code>snapadmin.W057</code>.</li>
@@ -2092,7 +2093,9 @@ class AuditEvent(SnapModel):
   <code>Allow</code> header too. <code>api_http_method_names</code> takes precedence over
   <code>api_read_only</code> when both are set; both default to full CRUD. A model that is
   field-read-only (<code>api_write_fields = []</code>) yet still write-exposed is flagged by the
-  <code>snapadmin.W007</code> check, nudging it toward <code>api_read_only</code>.</p>
+  <code>snapadmin.W007</code> check, nudging it toward <code>api_read_only</code>. An allowlist without
+  <code>get</code> also closes the model's history, reports and <code>POST /api/exports/</code>; a registered
+  export source for it still works.</p>
 
   <h3 id="snap-action">🎬 User-defined REST actions — <code>@snap_action</code></h3>
   <p>CRUD covers create/read/update/delete; a real model usually also needs a handful of
@@ -4560,7 +4563,10 @@ Nothing was deleted. Resolve the blocking rows manually (delete or reassign them
 
   <p id="subject-history"><strong>Object history.</strong> <code>delete</code> also removes every version of any
   object that carried the identifier, including rows deleted earlier and earlier values of a changed
-  identifier; the dry run prints the count. <code>export</code> adds <code>sar_history_….json</code> and
+  identifier; the dry run prints the count. Earlier identifiers and rows deleted before a change of identifier
+  are found only while the subject model itself is tracked (<code>snapadmin.W059</code>). On versions that
+  stay, the actor name is blanked when the actor is an erased user or the name is the identifier.
+  <code>export</code> adds <code>sar_history_….json</code> and
   refuses when the operator may not read a stored column. See <a href="#object-history">Object History</a>.</p>
 
   <p id="subject-request-es-failure"><strong>When Elasticsearch fails.</strong> For an
@@ -4616,6 +4622,10 @@ MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; a
     <li>With a user, a field that user may not read, write or see unmasked is left as it is and listed in
     <code>skipped</code>. Over REST, <code>api_exclude_fields</code> and <code>api_write_fields</code> apply too.
     Without a user (trusted code) there are no field limits.</li>
+    <li>A relation is restored only to a row the user can see in the bound tenant (with no user: not to
+    another tenant's row while one tenant is bound); otherwise the restore is refused, naming the field.</li>
+    <li>The admin leaves the fields of <code>get_readonly_fields()</code> of an existing row as they are
+    (<code>restore_version(..., skip_fields=[...])</code>); a re-created row gets its stored values.</li>
     <li>An existing row keeps its <code>editable=False</code>, <code>updatable=False</code> and
     <code>auto_now</code> columns.</li>
     <li>A deleted row is re-created under the same key with its original <code>auto_now_add</code> dates, so it
@@ -4629,13 +4639,15 @@ MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; a
   reads, change permission restores (add permission too for a deleted object), so
   <code>admin_read_only</code> applies. The page shows every stored field the user may read, also one the
   form leaves out: list what nobody should see there in <code>history_exclude_fields</code>. When an admin
-  narrows rows with its own <code>get_queryset()</code>, only superusers see the versions of deleted objects,
-  since that rule cannot be applied to a row that is gone. Over REST the tenant and the model permissions
+  overrides <code>get_queryset()</code>, <code>has_view_permission()</code> or
+  <code>has_change_permission()</code>, only superusers see the versions of deleted objects,
+  since such a rule cannot be applied to a row that is gone. Over REST the tenant and the model permissions
   decide.</p>
   <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/history/&lt;app&gt;/&lt;model&gt;/&lt;id&gt;/?limit=50&amp;offset=0</span><span class="endpoint-desc">Versions, newest first (limit ≤ 200)</span></div>
   <div class="endpoint-row"><span class="method post">POST</span><span class="endpoint-path">/api/history/&lt;app&gt;/&lt;model&gt;/&lt;id&gt;/&lt;version&gt;/restore/</span><span class="endpoint-desc">Restore one version</span></div>
   <p>Reading needs <code>view</code> on the model, restoring <code>change</code> (and <code>add</code> for a deleted
-  row) plus the model's method policy. <code>actor</code> is shown only to holders of
+  row) plus the model's method policy (an <code>api_http_method_names</code> without <code>get</code> makes
+  reading <code>405</code>). <code>actor</code> is shown only to holders of
   <code>snapadmin.view_snapobjectversion</code>.</p>
   <h3 id="history-retention">Retention and erasure</h3>
   <ul>
@@ -4644,7 +4656,8 @@ MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; a
     <code>SNAPADMIN_HISTORY_RETENTION_DAYS</code> means no purge. A per-row
     <code>data_retention_date_field</code> is not considered for rows already deleted.</li>
     <li>A row removed by the retention purge or a subject erasure loses its versions.</li>
-    <li>A subject request erases and exports history, including rows deleted earlier (see
+    <li>A subject request erases and exports history, including rows deleted earlier (after a change of
+    identifier only if the subject model is tracked; see
     <a href="#gdpr-subject-request">Subject-access requests</a>). The subject is stored as an unkeyed SHA-256
     of the identifier: pseudonymous data, not anonymous.</li>
     <li>After encrypting or excluding a field, remove its old values:
@@ -4655,7 +4668,7 @@ MIDDLEWARE += ["snapadmin.history.SnapHistoryMiddleware"]   # names the actor; a
     <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
     <tr><td><code>snapadmin.E043</code></td><td>Error</td><td><code>track_history</code> on an <code>ES_ONLY</code> model, an unknown name in <code>history_exclude_fields</code>, or an invalid value (nothing is recorded)</td></tr>
     <tr><td><code>snapadmin.W058</code></td><td>Warning</td><td>A tracked model without <code>SnapHistoryMiddleware</code></td></tr>
-    <tr><td><code>snapadmin.W059</code></td><td>Warning</td><td>A tracked model's <code>subject_path</code> crosses a to-many relation</td></tr>
+    <tr><td><code>snapadmin.W059</code></td><td>Warning</td><td>A tracked model's <code>subject_path</code> crosses a to-many relation, or leads to a data-subject model that is not tracked</td></tr>
   </table>
 
   <!-- ── Reports ──────────────────────────────────────────────────────────── -->
@@ -4677,7 +4690,7 @@ class Order(SnapModel):
     <tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
     <tr><td><code>name</code></td><td>required</td><td>Slug, unique per model; part of the URL</td></tr>
     <tr><td><code>title</code></td><td>the name, readable</td><td>Heading</td></tr>
-    <tr><td><code>group_by</code></td><td><code>None</code></td><td>Field or forward relation path; <code>None</code> is one row of totals</td></tr>
+    <tr><td><code>group_by</code></td><td><code>None</code></td><td>Field or forward relation path, not a <code>JSONField</code>; <code>None</code> is one row of totals</td></tr>
     <tr><td><code>period</code></td><td><code>None</code></td><td><code>day</code>, <code>week</code>, <code>month</code>, <code>quarter</code>, <code>year</code> (date fields only)</td></tr>
     <tr><td><code>metrics</code></td><td><code>{"count": "count"}</code></td><td><code>"count"</code> or <code>(function, path)</code> with <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code>, <code>count_distinct</code></td></tr>
     <tr><td><code>filters</code></td><td><code>{}</code></td><td>Queryset filters, a mapping or a callable returning one; plain values only, no expressions</td></tr>
@@ -4695,7 +4708,8 @@ class Order(SnapModel):
   does not. Encrypted and blind-index fields and to-many relations cannot be used at all. Rows are those of
   the bound tenant (none when no tenant is bound), for crossed tenant-scoped models too. An admin that
   narrows its rows with its own <code>get_queryset()</code> narrows its reports page the same way; REST does
-  not use it.</p>
+  not use it. A model whose <code>api_http_method_names</code> leaves out <code>get</code> answers
+  <code>405</code>.</p>
   <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/reports/&lt;app&gt;/&lt;model&gt;/</span><span class="endpoint-desc">Names and titles the caller may run</span></div>
   <div class="endpoint-row"><span class="method get">GET</span><span class="endpoint-path">/api/reports/&lt;app&gt;/&lt;model&gt;/&lt;name&gt;/</span><span class="endpoint-desc">One result; a refused report is <code>404</code></span></div>
   <p>Decimals are strings in the JSON, so they stay exact. In code:
@@ -4704,7 +4718,7 @@ class Order(SnapModel):
   generated admin has the REST endpoint only.</p>
   <table>
     <tr><th>Check</th><th>Severity</th><th>Fires when</th></tr>
-    <tr><td><code>snapadmin.E044</code></td><td>Error</td><td>A <code>snap_reports</code> entry of the wrong type, a bad or duplicate name, an unknown path, an encrypted or to-many path, <code>period</code> on a non-date field, a bad metric, <code>order_by</code>, <code>limit</code> or <code>chart</code>, or an <code>ES_ONLY</code> model (the report is not served)</td></tr>
+    <tr><td><code>snapadmin.E044</code></td><td>Error</td><td>A <code>snap_reports</code> entry of the wrong type, a bad or duplicate name, an unknown path, an encrypted or to-many path, a <code>JSONField</code> as <code>group_by</code> or in <code>min</code>/<code>max</code>, <code>period</code> on a non-date field, a bad metric, <code>order_by</code>, <code>limit</code> or <code>chart</code>, or an <code>ES_ONLY</code> model (the report is not served)</td></tr>
   </table>
 
   <!-- ── Field encryption ─────────────────────────────────────────────────── -->

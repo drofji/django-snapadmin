@@ -41,13 +41,17 @@ class SnapHistoryAdminMixin:
             *super().get_urls(),  # type: ignore[misc]
         ]
 
-    def _narrows_rows(self: Any) -> bool:
-        """Whether project code limits the rows per user with ``get_queryset``."""
-        return any(
-            "get_queryset" in klass.__dict__
-            and klass.__module__.split(".")[0] not in ("snapadmin", "django", "unfold")
-            for klass in type(self).__mro__
-        )
+    def _narrows_rows(self: Any, names: tuple[str, ...] = ("get_queryset",)) -> bool:
+        """Whether project code overrides one of ``names``, by default the
+        ``get_queryset`` that limits the rows per user."""
+        for klass in type(self).__mro__:
+            for name in names:
+                if name in klass.__dict__:
+                    # The function's module: a project may set it on a generated class.
+                    module = getattr(klass.__dict__[name], "__module__", klass.__module__)
+                    if module.split(".")[0] not in ("snapadmin", "django", "unfold"):
+                        return True
+        return False
 
     def _history_target(self: Any, request: Any, object_id: str) -> tuple[Any, str]:
         """``(row or None when deleted, key as stored)``; 404 for a row this
@@ -61,7 +65,8 @@ class SnapHistoryAdminMixin:
             if self.model._base_manager.filter(pk=pk).exists():
                 raise Http404
             # A project's own row rule cannot be asked about a row that is gone.
-            if self._narrows_rows() and not request.user.is_superuser:
+            rules = ("get_queryset", "has_view_permission", "has_change_permission")
+            if not request.user.is_superuser and self._narrows_rows(rules):
                 raise Http404
             if not history.versions_for(self.model, pk).exists():
                 raise Http404
@@ -79,7 +84,7 @@ class SnapHistoryAdminMixin:
         if request.method == "POST":
             if not may_restore:
                 raise PermissionDenied
-            return self._restore(request, key)
+            return self._restore(request, key, obj)
 
         opts = self.model._meta
         versions = history.versions_for(self.model, key)
@@ -107,10 +112,17 @@ class SnapHistoryAdminMixin:
         }
         return TemplateResponse(request, "snapadmin/object_versions.html", context)
 
-    def _restore(self: Any, request: Any, key: str) -> HttpResponseRedirect:
+    def _restore(self: Any, request: Any, key: str, obj: Any) -> HttpResponseRedirect:
         try:
             version = history.versions_for(self.model, key).get(pk=int(request.POST["version"]))
-            result = history.restore_version(version, user=request.user, request=request)
+            # What the change form shows read-only, a restore does not write.
+            readonly = () if obj is None else self.get_readonly_fields(request, obj)
+            result = history.restore_version(
+                version,
+                user=request.user,
+                request=request,
+                skip_fields=[name for name in readonly if isinstance(name, str)],
+            )
         except (KeyError, ValueError, history.SnapObjectVersion.DoesNotExist):
             raise Http404 from None
         except ValidationError as exc:

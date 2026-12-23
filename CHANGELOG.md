@@ -16,6 +16,8 @@ Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table) an
 `collectstatic`.
 
 ### Breaking
+- `POST /api/exports/` refuses (`400`) a model whose `api_http_method_names` leaves out `get`. Add `get`
+  or register an export source for it.
 - `api_field_permissions` applies in the admin and in export files: unreadable fields are left out,
   read-only-for-you fields are read-only, a subject request fails on an unreadable column. Grant the
   named permissions to roles that need the fields.

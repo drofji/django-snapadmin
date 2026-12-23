@@ -44,6 +44,14 @@ def get_api_authentication_classes() -> list[type]:
     return [import_string(entry) if isinstance(entry, str) else entry for entry in configured]
 
 
+def _refuses_get(model: type) -> bool:
+    """Whether ``model``'s explicit ``api_http_method_names`` leaves ``get`` out."""
+    from snapadmin.registry import get_model_meta
+
+    explicit = get_model_meta(model, "api_http_method_names", None)
+    return explicit is not None and "get" not in {name.lower() for name in explicit}
+
+
 class SnapAPIAuthMixin(DjangoValidationErrorMixin, SnapTenantRebindMixin):
     """Resolve authenticators per request from the SnapAdmin setting.
 

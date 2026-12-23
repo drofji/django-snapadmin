@@ -203,6 +203,12 @@ def _metric_problems(model: Any, metrics: Mapping[str, Any]) -> list[str]:
             and not isinstance(target.terminal, _NUMERIC)
         ):
             found.append(f"{function} needs a numeric field, not {path!r}")
+        if (
+            function in ("min", "max")
+            and target is not None
+            and isinstance(target.terminal, models.JSONField)
+        ):
+            found.append(f"{function} cannot read the JSON field {path!r}")
     return found
 
 
@@ -214,6 +220,9 @@ def _problems(report: Report, model: Any) -> list[str]:
     group = None
     if report.group_by is not None:
         group = _try(found, _resolve, model, str(report.group_by))
+    # A JSON value is masked key by key; a report would print it whole.
+    if group is not None and isinstance(group.terminal, models.JSONField):
+        found.append(f"group_by cannot be a JSON field: {report.group_by!r}")
     if report.period is not None:
         if report.period not in PERIODS:
             found.append(f"period must be one of {', '.join(PERIODS)}")

@@ -948,6 +948,14 @@ msgstr "Terug"
 msgid "Finish"
 msgstr "Voltooien"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Herstellen niet mogelijk: het veld ‘%(field)s’ verwijst naar een rij die niet beschikbaar is."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Herstellen niet mogelijk: de opgeslagen waarde van het veld ‘%(field)s’ is ongeldig."
+
 #~ msgid "English"
 #~ msgstr "Engels"
 

@@ -646,9 +646,13 @@ CKEditor and your own `safe_html` markup are not covered. SnapAdmin does not sen
   registered and so not on the generated REST/GraphQL/export surfaces. Encrypted fields, blind indexes and
   `history_exclude_fields` are never stored; masked and read-guarded values are stored and filtered on
   every read (admin, `/api/history/`). Reads are scoped to the version's tenant; a restore never changes
-  an existing row's tenant and never sets a field the user may not read, write or see unmasked. Retention
+  an existing row's tenant, never sets a field the user may not read, write or see unmasked, and never
+  points a relation at a row outside the caller's tenant. A model whose `api_http_method_names` leaves out
+  `get` serves no history or reports over REST. Retention
   (`SNAPADMIN_HISTORY_RETENTION_DAYS`, 365), the row purge and the subject request erase versions. The
-  subject reference is an unkeyed SHA-256 (pseudonymous). Not covered: bulk writes and raw SQL are not
+  subject reference is an unkeyed SHA-256 (pseudonymous). Erasure also blanks the actor name of an erased
+  subject on remaining versions; rows deleted before an identifier changed are found only while the
+  subject model is tracked (`W059`). Not covered: bulk writes and raw SQL are not
   recorded, and backups keep old versions.
 - **Backups** — 3-2-1 database backups with local/network/FTP(S)/SFTP/S3-compatible targets; transport
   credentials come from `SNAPADMIN_BACKUP_*` settings/env, never hard-coded. The S3 destination

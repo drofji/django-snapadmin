@@ -42,7 +42,7 @@ class Migration(migrations.Migration):
                 ('subject_ref', models.CharField(blank=True, db_index=True, default='', max_length=64, verbose_name='Subject Reference')),
                 ('actor_repr', models.CharField(blank=True, max_length=255, verbose_name='Actor (snapshot)')),
                 ('timestamp', models.DateTimeField(auto_now_add=True, db_index=True, verbose_name='Timestamp')),
-                ('actor', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to=settings.AUTH_USER_MODEL, verbose_name='Actor')),
+                ('actor', models.ForeignKey(blank=True, db_constraint=False, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to=settings.AUTH_USER_MODEL, verbose_name='Actor')),
             ],
             options={
                 'verbose_name': 'Object Version',

@@ -1,6 +1,7 @@
 """Starting registered export sources (#33): registry, masking, permissions, REST, E038."""
 
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import Permission, User
@@ -276,3 +277,20 @@ class TestE038:
 
     def test_a_long_name(self):
         assert "longer than 64" in self.ids({"n" * 65: entry()})[0][1]
+
+
+@pytest.mark.django_db
+def test_a_model_without_rest_reads_is_exported_only_through_its_source(monkeypatch, admin_user):
+    """An allowlist without ``get`` closed the list but not the export of the same rows."""
+    from demo.apps.shop.models import Customer
+
+    monkeypatch.setattr(Customer, "api_http_method_names", ["post"], raising=False)
+    client = APIClient()
+    client.force_authenticate(admin_user)
+    with patch("snapadmin.tasks.run_export.delay"):
+        plain = client.post(
+            "/api/exports/", {"app_label": "demo", "model": "Customer"}, format="json"
+        )
+        source = client.post("/api/exports/", {"source": "cust"}, format="json")
+    assert plain.status_code == 400 and "permission to export" in str(plain.json())
+    assert source.status_code in (201, 202)

@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from math import isfinite
@@ -112,6 +112,9 @@ class SnapObjectVersion(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
+        # A version written while its actor is being deleted (a cascade) points
+        # at a row that is gone by commit. Never dereference it: use actor_repr.
+        db_constraint=False,
         verbose_name=_("Actor"),
     )
     actor_repr = models.CharField(max_length=255, blank=True, verbose_name=_("Actor (snapshot)"))
@@ -734,12 +737,16 @@ def restore_version(
     user: Any = None,
     request: Any = None,
     api: bool = False,
+    skip_fields: Collection[str] = (),
 ) -> RestoreResult:
     """Put an object back into the state of ``version``.
 
     With ``user``, a field that user may not read, write or see unmasked is not
-    restored; without one (trusted code) there are no field limits. The tenant of
-    an existing row is never changed. Raises
+    restored; without one (trusted code) there are no field limits.
+    ``skip_fields`` names fields an existing row keeps (listed in ``skipped``); a
+    re-created row gets its stored values. A relation is only restored to a row
+    that ``user`` or the bound tenant may see. The tenant of an existing row is
+    never changed. Raises
     ``SnapObjectVersion.DoesNotExist`` for a version or row the bound tenant may
     not see, and ``ValidationError`` when the state cannot be restored.
     """
@@ -752,14 +759,62 @@ def restore_version(
     pk = model._meta.pk.to_python(version.object_id)
     try:
         with transaction.atomic(using=using):
-            return _restore(model, version, pk, using, user, request, api)
+            return _restore(model, version, pk, using, user, request, api, skip_fields)
     except IntegrityError as exc:
         raise ValidationError(
             _("The stored state conflicts with the current data and cannot be restored.")
         ) from exc
 
 
-def _apply_snapshot(model, instance, version, user, api, created, tenant):
+def _check_target(field, value, user) -> None:
+    """Refuse to point ``field`` at a row outside the caller's tenant scope.
+
+    Without a ``user`` (trusted code) only a single bound tenant limits the targets.
+    """
+    related = field.related_model
+    if user is None and (
+        not tenancy.is_tenant_scoped(related)
+        or tenancy.get_current_tenant() in (None, tenancy.ALL_TENANTS)
+    ):
+        return
+    visible = tenancy.scope_queryset(related, related._default_manager.all())
+    try:
+        found = visible.filter(**{field.target_field.attname: value}).exists()
+    except (ValueError, ValidationError):  # a generic key that does not fit the model
+        found = False
+    if not found:
+        raise ValidationError(
+            _("Cannot restore: the field “%(field)s” refers to a row that is not available.")
+            % {"field": field.name}
+        )
+
+
+def _check_generic_targets(model, instance, restored, user) -> None:
+    """:func:`_check_target` for generic foreign keys, once both their columns are set."""
+    from django.contrib.contenttypes.fields import GenericForeignKey
+    from django.contrib.contenttypes.models import ContentType
+
+    for relation in model._meta.private_fields:
+        if not isinstance(relation, GenericForeignKey):
+            continue
+        content_type = model._meta.get_field(relation.ct_field)
+        if not {content_type.name, relation.fk_field} & set(restored):
+            continue
+        value = getattr(instance, relation.fk_field)
+        kind = ContentType.objects.filter(pk=getattr(instance, content_type.attname)).first()
+        related = None if kind is None else kind.model_class()
+        if value is None or related is None:
+            continue  # points nowhere, or at a model that is gone
+        _check_target(
+            SimpleNamespace(
+                name=relation.name, related_model=related, target_field=related._meta.pk
+            ),
+            value,
+            user,
+        )
+
+
+def _apply_snapshot(model, instance, version, user, api, created, tenant, skip_fields):
     """Set the restorable values on ``instance``; ``(restored, skipped, dated)``,
     the last being the ``auto_now_add`` values to write back after an insert."""
     keys = _key_fields(model)
@@ -771,6 +826,9 @@ def _apply_snapshot(model, instance, version, user, api, created, tenant):
         if field.name in keys or field.attname == tenant or not _restorable(field, created):
             continue
         name = field.name
+        if {name, field.attname} & set(skip_fields):
+            skipped.append(name)
+            continue
         stored = _is_stored(field) and not {name, field.attname} & excluded
         if not stored or name not in version.snapshot:
             if created and _is_required(field):
@@ -780,15 +838,25 @@ def _apply_snapshot(model, instance, version, user, api, created, tenant):
                 )
             skipped.append(name)
             continue
-        value = _deserialize(field, version.snapshot[name])
+        # Judged before the value is parsed: nothing of a hidden value may show.
         if not _may_write(model, field, user, api=api):
-            if created and value is not None:
+            if created and version.snapshot[name] is not None:
                 raise ValidationError(
                     _("Cannot re-create the object: you may not set the field “%(field)s”.")
                     % {"field": name}
                 )
             skipped.append(name)
             continue
+        try:
+            value = _deserialize(field, version.snapshot[name])
+        except (ValidationError, ValueError, TypeError, ArithmeticError):
+            # The parser's own message quotes the value.
+            raise ValidationError(
+                _("Cannot restore: the stored value of the field “%(field)s” is not valid.")
+                % {"field": name}
+            ) from None
+        if field.is_relation and value is not None:
+            _check_target(field, value, user)
         if isinstance(field, models.FileField) and value and not field.storage.exists(value):
             skipped.append(name)
             continue
@@ -811,7 +879,7 @@ def _restorable(field: models.Field, created: bool) -> bool:
     )
 
 
-def _restore(model, version, pk, using, user, request, api) -> RestoreResult:
+def _restore(model, version, pk, using, user, request, api, skip_fields) -> RestoreResult:
     created = not model._base_manager.db_manager(using).filter(pk=pk).exists()
     tenant = tenancy._tenant_attname(model) if tenancy.is_tenant_scoped(model) else None
     if created:
@@ -833,7 +901,10 @@ def _restore(model, version, pk, using, user, request, api) -> RestoreResult:
             if _is_stored(f)
         }
 
-    restored, skipped, dated = _apply_snapshot(model, instance, version, user, api, created, tenant)
+    restored, skipped, dated = _apply_snapshot(
+        model, instance, version, user, api, created, tenant, () if created else skip_fields
+    )
+    _check_generic_targets(model, instance, restored, user)
 
     token = _suppressed.set((model._meta.concrete_model, str(pk)))
     try:
@@ -923,32 +994,36 @@ def subject_refs(identifier: str, matches: dict) -> set[str]:
     for model in apps.get_models():
         if not (is_registered(model) and get_model_meta(model, "is_data_subject", False)):
             continue
-        history = versions_of_table(model)
-        matched = {str(row.pk) for row in matches.get(model, ())}
-        named = set(history.filter(subject_ref=base).values_list("object_id", flat=True))
-        live = {
-            str(pk)
-            for pk in cast(Any, model)
-            ._meta.concrete_model._base_manager.filter(pk__in=list(named))
-            .values_list("pk", flat=True)
-        }
-        own = matched | (named - live)
-        earlier = set(
-            history.filter(object_id__in=list(own))
-            .exclude(subject_ref="")
-            .values_list("subject_ref", flat=True)
-        ) - {base}
-        if not earlier:
-            continue
-        earlier -= set(
-            history.exclude(object_id__in=list(own)).values_list("subject_ref", flat=True)
-        )
-        column = get_model_meta(model, "subject_identifier", None) or "pk"
-        others = _concrete(model)._base_manager.exclude(pk__in=list(own))
-        for value in others.values_list(column, flat=True).iterator():
-            earlier.discard(subject_ref(value))
-        refs |= earlier
+        with tenancy._background_context(model, "subject_request"):
+            refs |= _earlier_refs(model, base, matches)
     return refs
+
+
+def _earlier_refs(model: type[models.Model], base: str, matches: dict) -> set[str]:
+    """The references ``model``'s subject rows carried before ``base``."""
+    history = versions_of_table(model)
+    matched = {str(row.pk) for row in matches.get(model, ())}
+    named = set(history.filter(subject_ref=base).values_list("object_id", flat=True))
+    live = {
+        str(pk)
+        for pk in cast(Any, model)
+        ._meta.concrete_model._base_manager.filter(pk__in=list(named))
+        .values_list("pk", flat=True)
+    }
+    own = matched | (named - live)
+    earlier = set(
+        history.filter(object_id__in=list(own))
+        .exclude(subject_ref="")
+        .values_list("subject_ref", flat=True)
+    ) - {base}
+    if not earlier:
+        return set()
+    earlier -= set(history.exclude(object_id__in=list(own)).values_list("subject_ref", flat=True))
+    column = get_model_meta(model, "subject_identifier", None) or "pk"
+    others = _concrete(model)._base_manager.exclude(pk__in=list(own))
+    for value in others.values_list(column, flat=True).iterator():
+        earlier.discard(subject_ref(value))
+    return earlier
 
 
 def subject_history(refs: set[str], rows: dict) -> list[models.QuerySet]:
@@ -977,6 +1052,21 @@ def subject_history(refs: set[str], rows: dict) -> list[models.QuerySet]:
             if queryset.exists():
                 found.append(queryset)
     return found
+
+
+def _versions_naming(identifier: str, user_pks: Collection[Any]) -> list[int]:
+    """Keys of the versions whose ``actor_repr`` names an erased subject: the actor
+    is one of the erased user rows, or the name is the identifier itself."""
+    named = models.Q(actor_repr__in={identifier, identifier.strip()} - {""})
+    if user_pks:
+        named |= models.Q(actor_id__in=list(user_pks))
+    return list(SnapObjectVersion.objects.filter(named).values_list("pk", flat=True))
+
+
+def _blank_actor_names(pks: list[int]) -> None:
+    """Blank ``actor_repr`` on the versions ``pks`` (a queryset update)."""
+    for start in range(0, len(pks), _CHUNK):
+        SnapObjectVersion.objects.filter(pk__in=pks[start : start + _CHUNK]).update(actor_repr="")
 
 
 def export_subject_history(refs: set[str], operator: Any) -> tuple[list[dict], list[str]]:

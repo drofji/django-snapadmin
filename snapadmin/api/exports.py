@@ -30,7 +30,7 @@ from rest_framework import mixins, permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from snapadmin.api.authentication import SnapAPIAuthMixin, token_has_permission
+from snapadmin.api.authentication import SnapAPIAuthMixin, _refuses_get, token_has_permission
 from snapadmin.exporting import (
     CONTENT_TYPES,
     _new_export_job,
@@ -288,7 +288,9 @@ class ExportJobCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Only SnapModel-backed models can be exported.")
 
         request = self.context["request"]
-        if not _can_view(request, app_label, model_name):
+        # A registered source says itself that its model may be exported.
+        unreadable = not attrs.get("source") and _refuses_get(model)
+        if unreadable or not _can_view(request, app_label, model_name):
             raise serializers.ValidationError("You do not have permission to export this model.")
 
         if attrs.get("export_format") == SnapExportJob.Format.XLSX and not xlsx_available():

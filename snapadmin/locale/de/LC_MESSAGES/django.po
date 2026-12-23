@@ -951,6 +951,14 @@ msgstr "Zurück"
 msgid "Finish"
 msgstr "Abschließen"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Wiederherstellen nicht möglich: Das Feld „%(field)s“ verweist auf eine Zeile, die nicht verfügbar ist."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Wiederherstellen nicht möglich: Der gespeicherte Wert des Feldes „%(field)s“ ist ungültig."
+
 #~ msgid "English"
 #~ msgstr "Englisch"
 

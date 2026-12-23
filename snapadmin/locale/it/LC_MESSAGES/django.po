@@ -950,6 +950,14 @@ msgstr "Indietro"
 msgid "Finish"
 msgstr "Fine"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Impossibile ripristinare: il campo «%(field)s» fa riferimento a una riga non disponibile."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Impossibile ripristinare: il valore memorizzato del campo «%(field)s» non è valido."
+
 #~ msgid "English"
 #~ msgstr "Inglese"
 

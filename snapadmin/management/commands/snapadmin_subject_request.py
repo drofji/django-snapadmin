@@ -170,7 +170,8 @@ class Command(BaseCommand):
         # Rows deleted earlier, or since renamed, live on in the object history.
         refs = history.subject_refs(identifier, matches)
         versions = history.subject_history(refs, matches)
-        if not matches and not failed and not versions:
+        named = history._versions_naming(identifier, ())
+        if not matches and not failed and not versions and not named:
             self.stdout.write("No rows matched this identifier in any subject-scoped model.")
             return
 
@@ -184,7 +185,7 @@ class Command(BaseCommand):
                 export_format=options["format"],
                 recipients=options["recipient"],
             )
-        elif matches or versions or options["confirm"]:
+        elif matches or versions or named or options["confirm"]:
             from contextlib import ExitStack
 
             from snapadmin.tenancy import _background_context
@@ -511,6 +512,8 @@ class Command(BaseCommand):
         refs = refs or {history.subject_ref(identifier)}
         erased = history.subject_history(refs, {**matches, **_cascaded(collector)})
         version_count = sum(queryset.count() for queryset in erased)
+        # Read before the delete too: it sets the actor of these versions to NULL.
+        named = _names_to_blank(identifier, _erased_users(matches, collector), erased)
 
         mode = "DRY RUN" if not confirm else "DELETED"
         planned = dict(report)
@@ -520,18 +523,14 @@ class Command(BaseCommand):
             self.stdout.write(f"  {mode} {label}: {count} row(s)")
 
         if not confirm:
-            # A count only: a stored file's name is often personal data itself.
-            self.stdout.write(f"  DRY RUN files: {len(stored_files)}")
-            if version_count:
-                self.stdout.write(f"  DRY RUN history versions: {version_count}")
-            self.stdout.write("\nDry run complete — no data was deleted. Pass --confirm to delete.")
+            self._report_dry_run(len(stored_files), version_count, len(named))
             return []
 
         stale = [] if stale is None else stale
         if collector is not None:
             with history.erasing():
                 stale += self._delete_collected(collector)
-        self._erase_history(erased, version_count)
+        self._erase_history(erased, version_count, named)
         deleted_files, failed_files = _delete_stored_files(stored_files)
         self.stdout.write(f"  DELETED files: {deleted_files}")
         if failed_files:
@@ -569,12 +568,26 @@ class Command(BaseCommand):
         )
         return failed
 
-    def _erase_history(self, erased: list, version_count: int) -> None:
+    def _report_dry_run(self, files: int, versions: int, names: int) -> None:
+        # Counts only: a stored file's name is often personal data itself.
+        self.stdout.write(f"  DRY RUN files: {files}")
+        if versions:
+            self.stdout.write(f"  DRY RUN history versions: {versions}")
+        if names:
+            self.stdout.write(f"  DRY RUN history actor names: {names}")
+        self.stdout.write("\nDry run complete — no data was deleted. Pass --confirm to delete.")
+
+    def _erase_history(self, erased: list, version_count: int, named: list) -> None:
         """What the row deletion did not already take with it (rows deleted earlier)."""
         for queryset in erased:
             queryset.delete()
         if version_count:
             self.stdout.write(f"  DELETED history versions: {version_count}")
+        if named:
+            from snapadmin import history
+
+            history._blank_actor_names(named)
+            self.stdout.write(f"  BLANKED history actor names: {len(named)}")
 
     def _delete_collected(self, collector) -> list[str]:
         """Delete the collected rows and their Elasticsearch documents; the labels
@@ -643,6 +656,33 @@ def _cascaded(collector) -> dict:
     """``{model: rows}`` of everything ``collector`` collected row by row. A tracked
     model has delete receivers, so none of its rows is ever fast-deleted."""
     return {} if collector is None else {m: list(rows) for m, rows in collector.data.items()}
+
+
+def _erased_users(matches: dict, collector) -> set:
+    """Keys of the user rows this erasure deletes, cascaded ones included."""
+    from django.contrib.auth import get_user_model
+
+    user_model = get_user_model()._meta.concrete_model
+    found = {
+        row.pk
+        for model, rows in [*matches.items(), *_cascaded(collector).items()]
+        if model._meta.concrete_model is user_model
+        for row in rows
+    }
+    for queryset in collector.fast_deletes if collector is not None else ():
+        if queryset.model._meta.concrete_model is user_model:
+            found.update(queryset.values_list("pk", flat=True))
+    return found
+
+
+def _names_to_blank(identifier: str, user_pks: set, erased: list) -> list[int]:
+    """Keys of the versions that stay (not among ``erased``) but name the subject as actor."""
+    from snapadmin import history
+
+    kept = set(history._versions_naming(identifier, user_pks))
+    for queryset in erased:
+        kept.difference_update(queryset.values_list("pk", flat=True))
+    return sorted(kept)
 
 
 def _mirrored_keys(collector) -> dict:

@@ -955,6 +955,14 @@ msgstr "Retour"
 msgid "Finish"
 msgstr "Terminer"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Restauration impossible : le champ « %(field)s » renvoie à une ligne qui n'est pas disponible."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Restauration impossible : la valeur enregistrée du champ « %(field)s » n'est pas valide."
+
 #~ msgid "English"
 #~ msgstr "Anglais"
 

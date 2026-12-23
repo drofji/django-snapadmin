@@ -936,6 +936,14 @@ msgstr "Назад"
 msgid "Finish"
 msgstr "Завершить"
 
+#, python-format
+msgid "Cannot restore: the field “%(field)s” refers to a row that is not available."
+msgstr "Восстановление невозможно: поле «%(field)s» ссылается на недоступную запись."
+
+#, python-format
+msgid "Cannot restore: the stored value of the field “%(field)s” is not valid."
+msgstr "Восстановление невозможно: сохранённое значение поля «%(field)s» недопустимо."
+
 #~ msgid "English"
 #~ msgstr "Английский"
 

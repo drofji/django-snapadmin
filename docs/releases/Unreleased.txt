@@ -15,6 +15,9 @@ Upgrading: run ``migrate`` (``snapadmin.0009`` to ``0011`` add columns and a tab
 Breaking
 --------
 
+* **An export of a model needs REST reads.** ``POST /api/exports/`` answers ``400`` for a model whose
+  ``api_http_method_names`` leaves out ``get``; it exported it before. Add ``get``, or register an export source
+  for the model.
 * **``api_field_permissions`` now applies in the Django admin and in export files.** A field a user may
   not read is gone from the list, form, search, filters, ordering, history, audit diffs and export
   columns (header included); one they may not write is read-only; adding is refused when such a field is
@@ -114,7 +117,7 @@ Added
   masking, field guards and tenancy apply. Retention (``SNAPADMIN_HISTORY_RETENTION_DAYS``, 365), the
   subject request and ``snapadmin_redact_history --versions`` cover it. Add
   ``snapadmin.history.SnapHistoryMiddleware`` to name the actor and run ``migrate``. New checks ``E043``,
-  ``W058``, ``W059``.
+  ``W058``, ``W059`` (to-many ``subject_path`` or an untracked data-subject model).
 * ``eta_at`` on export, reindex and import jobs (REST export job and ``snapadmin_reindex`` output).
 
 * **``register_inline()``** (``snapadmin.admin``) adds an inline to the admin of another app's model, read

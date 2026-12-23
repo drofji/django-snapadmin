@@ -382,11 +382,26 @@ REGISTRY: tuple[SecurityFix, ...] = (
             "tests/test_csp.py::test_own_scripts_never_build_markup_from_values",
         ),
     ),
+    SecurityFix(
+        "Object history and reports: relation scope, read-only fields, row rules, method policy",
+        (
+            "tests/test_history_hardening.py::TestForeignRelationTarget",
+            "tests/test_history_hardening.py::TestReadonlyFields",
+            "tests/test_history_hardening.py::TestActorNames",
+            "tests/test_history_hardening.py::TestReportsAndJson",
+            "tests/test_history_hardening.py::TestUnreadableStoredValue",
+            "tests/test_history_hardening.py::test_subject_references_are_read_in_the_models_background_context",
+            "tests/test_history_hardening.py::test_deleted_rows_are_hidden_when_the_project_has_row_permissions",
+            "tests/test_history_hardening.py::test_no_reading_when_the_method_list_leaves_get_out",
+        ),
+        in_release_notes=False,
+        origin="Found in the review of the unreleased 0.1.0b12 code, fixed before it shipped",
+    ),
 )
 
 #: The registry only grows: a fix leaves it only if the code it guarded is gone,
 #: and then this number goes down in the same change, with the reason.
-REGISTRY_FLOOR = 53
+REGISTRY_FLOOR = 54
 
 
 def node_ids() -> frozenset[str]:

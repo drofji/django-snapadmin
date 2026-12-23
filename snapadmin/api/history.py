@@ -22,8 +22,12 @@ from rest_framework import exceptions, permissions, viewsets
 from rest_framework.response import Response
 
 from snapadmin import history
-from snapadmin.api.authentication import SnapAPIAuthMixin, token_has_permission
-from snapadmin.api.views import SnapAnonRateThrottle, SnapUserRateThrottle, TokenModelPermission
+from snapadmin.api.authentication import SnapAPIAuthMixin, _refuses_get, token_has_permission
+from snapadmin.api.views import (
+    SnapAnonRateThrottle,
+    SnapUserRateThrottle,
+    TokenModelPermission,
+)
 from snapadmin.models import APIToken
 from snapadmin.registry import get_model_meta, is_registered
 
@@ -82,6 +86,8 @@ class ObjectHistoryViewSet(SnapAPIAuthMixin, viewsets.ViewSet):
     )
     def list(self, request, app_label: str, model_name: str, object_id: str) -> Response:
         model, key = self._target()
+        if _refuses_get(model):
+            raise exceptions.MethodNotAllowed(request.method)
         limit = min(self._number("limit", DEFAULT_LIMIT), MAX_LIMIT)
         offset = self._number("offset", 0)
         versions = history.versions_for(model, key)

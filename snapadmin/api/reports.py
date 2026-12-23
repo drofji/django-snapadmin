@@ -20,8 +20,12 @@ from rest_framework import exceptions, permissions, viewsets
 from rest_framework.response import Response
 
 from snapadmin import reports
-from snapadmin.api.authentication import SnapAPIAuthMixin
-from snapadmin.api.views import SnapAnonRateThrottle, SnapUserRateThrottle, TokenModelPermission
+from snapadmin.api.authentication import SnapAPIAuthMixin, _refuses_get
+from snapadmin.api.views import (
+    SnapAnonRateThrottle,
+    SnapUserRateThrottle,
+    TokenModelPermission,
+)
 from snapadmin.models import APIToken
 from snapadmin.registry import is_registered
 
@@ -39,6 +43,8 @@ class ReportViewSet(SnapAPIAuthMixin, viewsets.ViewSet):
             raise exceptions.NotFound() from None
         if not is_registered(model):
             raise exceptions.NotFound()
+        if _refuses_get(model):
+            raise exceptions.MethodNotAllowed(self.request.method)
         return model
 
     def _caller(self) -> dict[str, Any]:
