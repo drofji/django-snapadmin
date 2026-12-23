@@ -250,7 +250,7 @@
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-logo">
     <h2>⚡ SnapAdmin</h2>
-    <span>Documentation v0.1.0b11</span>
+    <span>Documentation v0.1.0b12</span>
   </div>
   <div class="nav-search">
     <input type="search" id="navSearch" placeholder="Filter sections…" autocomplete="off">
@@ -343,22 +343,19 @@
     <p class="subtitle">Automatic, beautiful, production-ready Django Admin — zero boilerplate. REST &amp; GraphQL, Elasticsearch, offline mode and GDPR retention, all from your model definitions.</p>
 
     <div class="callout callout-success" style="text-align: left; margin: 18px auto 0;">
-      <strong>What's New in v0.1.0b11 — eleventh beta</strong>
-      The third round of production field reports, closed in full: unknown REST query parameters
-      are refused (<a href="#api-strict-query-params">strict query parameters</a>) instead of
-      returning the whole table, tenancy holds on every write path — a
-      <code>ForeignKey</code> tenant column, admin inlines, <a href="#tenancy-operator-create">operators
-      bound to every tenant</a>, the importer, GDPR subject requests and reindexes — and stored files
-      leave storage with their rows (<a href="#file-cleanup">file cleanup</a>). New and opt-in:
-      <a href="#computed-columns">computed columns on the change form</a>,
-      <a href="#admin-read-only">read-only admins</a>, a <a href="#background-context">hook for
-      cross-tenant jobs</a>, <a href="#pii-access-check">project-defined raw-PII access</a>,
-      <a href="#masking-pending-apps">masking ahead of an app's installation</a> and
-      <a href="#backup-retention-tiers">daily/weekly/monthly backup retention</a>.
+      <strong>What's New in v0.1.0b12 — twelfth beta</strong>
+      Fields a caller may not read are hidden everywhere: in search, the admin, export files and
+      history. Plain <code>@snap_model</code> models gain <a href="#retention-plain">retention</a> and a
+      <a href="#plain-admin">generated admin</a>. New and opt-in:
+      <a href="#object-history">object history with restore</a>, <a href="#reports">reports</a>,
+      <a href="#wizard">step forms</a>, <a href="#login-guard">failed-login limits</a>, an
+      <a href="#heartbeat">external heartbeat</a>, <a href="#api-throttle-classes">API throttles</a>,
+      <a href="#token-tenant">tenant-bound tokens</a>, <a href="#import-xlsx">XLSX import</a>,
+      <a href="#opensearch">OpenSearch</a> and a <a href="#csp">strict Content-Security-Policy</a>.
       <strong>Breaking changes to know about before upgrading</strong> are listed in the release notes
-      under <code>Breaking</code> — among them the strict query parameters, <code>snapadmin.E029</code>
-      stopping <code>manage.py check</code> on an unusable setting, and a GDPR erasure that now reaches
-      tenant-scoped rows.
+      under <code>Breaking</code> — among them guarded fields leaving the admin and export files, export
+      files stored outside <code>MEDIA_ROOT</code>, and an Elasticsearch outage answering
+      <code>503</code> for <code>ES_ONLY</code> models instead of an empty result.
     </div>
 
     <div class="card-grid">
@@ -7125,7 +7122,7 @@ snapadmin-info --startup         # the short block runserver prints at startup</
   Ok: ✓
   Detail: run `manage.py check` for the full text
 📦 Version &amp; Status
-  Version: 0.1.0b11
+  Version: 0.1.0b12
   Status: pre-release
   Django: 6.0.6
   Python: 3.12.4
@@ -7179,7 +7176,7 @@ snapadmin-info --startup         # the short block runserver prints at startup</
   one short block to <strong>stderr</strong> — what is on, what is off, what is switched on without
   its optional package, whether the installed dependencies allow commercial use, and how to see more
   or silence it:</p>
-  <pre><code>SnapAdmin 0.1.0b11 · Django 5.2.7 · Python 3.12.4
+  <pre><code>SnapAdmin 0.1.0b12 · Django 5.2.7 · Python 3.12.4
   ✓ on           REST API · Audit trail · Error monitoring · Retention purge · PII masking ·
                  Field encryption · Background tasks · Rate limiting · Write allowlist · …
   ✗ off          Backups · Elasticsearch · Health alerts · Delete guard · SSO
@@ -7605,7 +7602,7 @@ yourproject/templates/snapadmin/email/error_digest.html   # rebrand the daily di
   </table>
 
   <div style="margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; text-align: center;">
-    SnapAdmin v0.1.0b11 — MIT License — <a href="https://github.com/drofji/django-snapadmin">GitHub</a>
+    SnapAdmin v0.1.0b12 — MIT License — <a href="https://github.com/drofji/django-snapadmin">GitHub</a>
   </div>
 
   <!-- ── AI Assistants ─────────────────────────────────────────────────────── -->

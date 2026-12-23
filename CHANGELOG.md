@@ -12,6 +12,11 @@ the `0.x` beta series.
 
 ## Unreleased
 
+### Breaking
+None.
+
+## 0.1.0b12 — 2026-12-23
+
 Upgrading: run `migrate` (`snapadmin.0009` to `0011` add columns and a table) and
 `collectstatic`.
 

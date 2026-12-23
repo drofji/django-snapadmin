@@ -294,7 +294,7 @@ REGISTRY: tuple[SecurityFix, ...] = (
             "tests/test_background_context.py::TestTheSubjectRequestRunsEveryPhaseInTheContext",
         ),
     ),
-    # ── Unreleased ──────────────────────────────────────────────────────────
+    # ── 0.1.0b12 ────────────────────────────────────────────────────────────
     SecurityFix(
         "A search routed to Elasticsearch no longer matches fields hidden from the caller",
         ("tests/test_es_search_hidden_fields.py",),
