@@ -49,6 +49,7 @@ SDIST_ONLY = {
     "docs/index.html",
     "docs/llms.txt",
     "docs/upstream/*.txt",
+    "docs/i18n/*",
     "CONTRIBUTING.md",
     "AGENTS.md",
     ".github/**/*.yml",

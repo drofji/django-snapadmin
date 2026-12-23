@@ -68,6 +68,7 @@ include = [
     { path = "docs/index.html", format = ["sdist"] },
     { path = "docs/llms.txt", format = ["sdist"] },
     { path = "docs/upstream/*.txt", format = ["sdist"] },
+    { path = "docs/i18n/*", format = ["sdist"] },
     { path = "CONTRIBUTING.md", format = ["sdist"] },
     { path = "AGENTS.md", format = ["sdist"] },
     { path = ".github/**/*.yml", format = ["sdist"] },
